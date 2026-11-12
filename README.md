@@ -10,3 +10,9 @@
 
 # Обновление:
 ## pip install git+https://github.com/Eickland/HumSpectra.git --upgrade
+
+
+# Масс-спектры FT-ICR: конвейер обработки
+## Подпакет `HumSpectra.mass_spectra.pipeline` — полная обработка от файлов прибора (.d) до дескрипторов и статистики: профильный mzML, порог пиков по локальному S/N, калибровка по внутренним калибрантам с ¹³C, приписывание по пикам, изотопологи, удаление бланка и загрязнений, дескрипторы, сравнение групп.
+## Запуск: `python scripts/ftms_pipeline.py <папка со спектрами> <папка результатов> --blank <бланк> --group A=REGEX --group B=REGEX`
+## Подробно: docs/ftms_pipeline.md. Тесты: `pytest tests`.

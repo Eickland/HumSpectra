@@ -1,0 +1,63 @@
+"""
+Конвертация файлов прибора (Bruker .d, Thermo .raw) в профильный mzML программой msconvert (ProteoWizard).
+
+Спектр остаётся профильным (без peakPicking): пики выделяет pipeline.peaks.pick_peaks.
+Лишние нулевые точки удаляются фильтром zeroSamples removeExtra — так конвертированы данные серии
+monitoring (msconvert 3.0.21229). msconvert можно запускать и через обёртку (Docker + Wine), путь передаётся в exe.
+"""
+import shutil
+import subprocess
+from pathlib import Path
+from typing import List, Optional, Sequence
+
+RAW_SUFFIXES = (".d", ".raw", ".wiff", ".baf")
+
+
+def msconvert_args(src, out_dir, ms_levels: str = "1-", extra_filters: Sequence[str] = ()) -> List[str]:
+    """Аргументы msconvert после имени программы: профильный mzML, zlib, zeroSamples removeExtra."""
+    args = [str(src), "-o", str(out_dir), "--mzML", "--zlib", "--filter", f"msLevel {ms_levels}",
+            "--filter", f"zeroSamples removeExtra {ms_levels}"]
+    for f in extra_filters:
+        args += ["--filter", f]
+    return args
+
+
+def convert_to_mzml(src, out_dir, exe: str = "msconvert", overwrite: bool = False, timeout: Optional[float] = 1800,
+                    **kwargs) -> Path:
+    """
+    Конвертирует один файл прибора в out_dir/<имя>.mzML; уже существующий результат не пересчитывается.
+
+    Return
+    ------
+    Path к mzML
+    """
+    src, out_dir = Path(src), Path(out_dir)
+    out = out_dir / (src.stem + ".mzML")
+    if out.exists() and not overwrite:
+        return out
+    exe_path = shutil.which(exe) or exe
+    out_dir.mkdir(parents=True, exist_ok=True)
+    res = subprocess.run([exe_path] + msconvert_args(src, out_dir, **kwargs), capture_output=True, text=True, timeout=timeout)
+    if res.returncode != 0 or not out.exists():
+        raise RuntimeError(f"msconvert ({res.returncode}) не создал {out}:\n{res.stdout[-1500:]}\n{res.stderr[-1500:]}")
+    return out
+
+
+def find_inputs(root, skip_dirs=("SN_",)) -> List[Path]:
+    """
+    Все спектры в папке и подпапках: файлы прибора (.d — это папка) и .mzML. Папки, начинающиеся с skip_dirs
+    (результаты apply_snr и т.п.), пропускаются; .mzML с тем же именем, что и файл прибора, считается его конвертацией.
+    """
+    root = Path(root)
+    found = {}
+    for p in sorted(root.rglob("*")):
+        rel = p.relative_to(root).parts
+        if any(part.startswith(skip_dirs) for part in rel[:-1]) or any(part.lower().endswith(".d") for part in rel[:-1]):
+            continue
+        if p.suffix.lower() in RAW_SUFFIXES or p.suffix.lower() == ".mzml":
+            found.setdefault(str(p.parent / p.stem), []).append(p)
+    out = []
+    for key, paths in found.items():
+        mz = [p for p in paths if p.suffix.lower() == ".mzml"]
+        out.append(mz[0] if mz else paths[0])
+    return out
