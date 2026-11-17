@@ -1,0 +1,2366 @@
+From 1036f7363ab4f0858ea82a8697b609d351af47ff Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 12 Nov 2026 15:52:22 +0300
+Subject: [PATCH] =?UTF-8?q?Add=20FT-ICR=20MS=20pipeline:=20.d=20=E2=86=92?=
+ =?UTF-8?q?=20peaks=20=E2=86=92=20calibration=20=E2=86=92=20formulas=20?=
+ =?UTF-8?q?=E2=86=92=20descriptors=20=E2=86=92=20statistics?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+New subpackage HumSpectra.mass_spectra.pipeline:
+- convert: msconvert wrapper (.d/.raw → profile mzML, zeroSamples removeExtra), input discovery (skips SN_* folders)
+- noise: robust (3σ-clipped) noise, local noise in m/z windows, mass-defect gap noise, percentile ↔ S/N
+- peaks: profile reader (pyopenms or numpy fallback), peaks with apex ≥ S/N × local noise, log-parabola centroids, no upper cut
+- peak_calibration: Hough coarse model on CHO, 13C-confirmed internal calibrants, LOWESS + periodic 1/m error
+  (calibration._fit_error_model), no extrapolation; spectrum mass accuracy; offset calibration for blanks
+- library / assignment: brutto_gen library, nearest formula per peak with accuracy-based tolerance (0.5–1.0 ppm),
+  13C/34S isotopologue labelling, S34 check, one formula per peak
+- contaminants: ESI(−) contaminant list (C12–C18 fatty acids, LAS, alkyl (ethoxy)sulfates, docusate, PEG/PPG),
+  polyether-like homologous series
+- descriptors: vectorised formula/sample descriptors matching mass_descriptors (+ AI_mod, standard VK squares)
+- statistics: Mann–Whitney, Cliff's delta, Benjamini–Hochberg
+- run: process_spectrum, process_blank, run_batch, summarize; quality flags
+
+Also: scripts/ftms_pipeline.py (CLI), scripts/percentile_vs_snr.py and scripts/apply_snr.py (S/N tools),
+docs/ftms_pipeline.md, tests on synthetic profile spectra (12 tests), version 0.8.0.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015GveQCbRoodbn6Zyj3fDSt
+---
+ .gitignore                                    |   3 +
+ HumSpectra/mass_spectra/pipeline/__init__.py  |  25 ++
+ .../mass_spectra/pipeline/assignment.py       | 104 ++++++
+ .../mass_spectra/pipeline/contaminants.py     |  78 +++++
+ HumSpectra/mass_spectra/pipeline/convert.py   |  63 ++++
+ .../mass_spectra/pipeline/descriptors.py      |  81 +++++
+ HumSpectra/mass_spectra/pipeline/library.py   |  76 ++++
+ HumSpectra/mass_spectra/pipeline/noise.py     | 124 +++++++
+ .../mass_spectra/pipeline/peak_calibration.py | 165 +++++++++
+ HumSpectra/mass_spectra/pipeline/peaks.py     | 139 ++++++++
+ HumSpectra/mass_spectra/pipeline/run.py       | 319 +++++++++++++++++
+ .../mass_spectra/pipeline/statistics.py       |  68 ++++
+ README.md                                     |   6 +
+ docs/ftms_pipeline.md                         |  86 +++++
+ scripts/apply_snr.py                          | 218 ++++++++++++
+ scripts/ftms_pipeline.py                      |  62 ++++
+ scripts/percentile_vs_snr.py                  | 329 ++++++++++++++++++
+ setup.py                                      |   2 +-
+ tests/conftest.py                             |   6 +
+ tests/synthetic_ftms.py                       |  49 +++
+ tests/test_ftms_pipeline.py                   | 155 +++++++++
+ 21 files changed, 2157 insertions(+), 1 deletion(-)
+ create mode 100644 .gitignore
+ create mode 100644 HumSpectra/mass_spectra/pipeline/__init__.py
+ create mode 100644 HumSpectra/mass_spectra/pipeline/assignment.py
+ create mode 100644 HumSpectra/mass_spectra/pipeline/contaminants.py
+ create mode 100644 HumSpectra/mass_spectra/pipeline/convert.py
+ create mode 100644 HumSpectra/mass_spectra/pipeline/descriptors.py
+ create mode 100644 HumSpectra/mass_spectra/pipeline/library.py
+ create mode 100644 HumSpectra/mass_spectra/pipeline/noise.py
+ create mode 100644 HumSpectra/mass_spectra/pipeline/peak_calibration.py
+ create mode 100644 HumSpectra/mass_spectra/pipeline/peaks.py
+ create mode 100644 HumSpectra/mass_spectra/pipeline/run.py
+ create mode 100644 HumSpectra/mass_spectra/pipeline/statistics.py
+ create mode 100644 docs/ftms_pipeline.md
+ create mode 100644 scripts/apply_snr.py
+ create mode 100644 scripts/ftms_pipeline.py
+ create mode 100644 scripts/percentile_vs_snr.py
+ create mode 100644 tests/conftest.py
+ create mode 100644 tests/synthetic_ftms.py
+ create mode 100644 tests/test_ftms_pipeline.py
+
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..75c6182
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,3 @@
++__pycache__/
++*.pyc
++.pytest_cache/
+diff --git a/HumSpectra/mass_spectra/pipeline/__init__.py b/HumSpectra/mass_spectra/pipeline/__init__.py
+new file mode 100644
+index 0000000..0999243
+--- /dev/null
++++ b/HumSpectra/mass_spectra/pipeline/__init__.py
+@@ -0,0 +1,25 @@
++"""
++Конвейер обработки FT-ICR MS от файлов прибора до дескрипторов и статистики.
++
++Шаги (модули):
++    convert        .d/.raw → профильный mzML (msconvert)
++    noise          шум (локальный, по пустым зонам дефекта масс), перцентиль ↔ S/N
++    peaks          чтение профиля, пики с порогом по локальному S/N, центроиды
++    peak_calibration  калибровка по внутренним калибрантам CHO с подтверждением 13C (+ периодика по 1/m)
++    library        библиотека формул (brutto_gen с правилами)
++    assignment     приписывание (одна формула на пик, окно по точности спектра), изотопологи 13C/34S
++    contaminants   загрязнители ESI(−), полиэфирные ряды
++    descriptors    дескрипторы формул и проб
++    statistics     сравнение групп (Манн–Уитни, δ Клиффа, Бенджамини–Хохберг)
++    run            process_spectrum, process_blank, run_batch, summarize
++"""
++from .noise import robust_noise, local_noise, mass_defect_gap_mask, gap_noise, percentile_to_sn, sn_to_percentile
++from .peaks import read_profile, pick_peaks, looks_centroided
++from .library import formula_library, cho_subset, DEFAULT_ELEMENTS
++from .peak_calibration import calibrate_peaks, mass_accuracy, offset_calibration, isotope13_consistent
++from .assignment import assign_nearest, label_isotopes, mark_duplicates, adaptive_tolerance
++from .contaminants import esi_negative_contaminants, polyether_series
++from .descriptors import formula_metrics, sample_descriptors
++from .statistics import compare_groups, cliffs_delta, benjamini_hochberg
++from .convert import convert_to_mzml, msconvert_args, find_inputs
++from .run import PipelineParams, process_spectrum, process_blank, run_batch, summarize
+diff --git a/HumSpectra/mass_spectra/pipeline/assignment.py b/HumSpectra/mass_spectra/pipeline/assignment.py
+new file mode 100644
+index 0000000..2906d11
+--- /dev/null
++++ b/HumSpectra/mass_spectra/pipeline/assignment.py
+@@ -0,0 +1,104 @@
++"""
++Приписывание формул пикам, изотопологи 13C/34S и пометка повторов.
++"""
++import numpy as np
++import pandas as pd
++
++from .library import C13_ABUNDANCE, C13_DELTA, S34_ABUNDANCE, S34_DELTA, brutto_string, nearest
++
++ELEMENTS = ("C", "H", "O", "N", "S")
++
++
++def adaptive_tolerance(sigma_ppm: float, k: float = 3.0, tol_min: float = 0.5, tol_max: float = 1.0) -> float:
++    """Окно приписывания по точности спектра: k·σ в пределах [tol_min, tol_max] ppm (nan σ → tol_min)."""
++    if sigma_ppm is None or not np.isfinite(sigma_ppm):
++        return tol_min
++    return float(np.clip(k * sigma_ppm, tol_min, tol_max))
++
++
++def assign_nearest(mz_cal: np.ndarray, library: pd.DataFrame, tol_ppm: float) -> pd.DataFrame:
++    """
++    Ближайшая формула библиотеки в окне ±tol_ppm для каждого пика.
++
++    Return
++    ------
++    pd.DataFrame (по строке на пик): C, H, O, N, S (0 — не приписан), theo_mz, err_ppm, assigned, n_candidates
++    (сколько формул библиотеки попадает в окно), formula
++    """
++    ref = library["mz"].to_numpy(float)
++    mz_cal = np.asarray(mz_cal, float)
++    j, e = nearest(ref, mz_cal)
++    asg = np.abs(e) <= tol_ppm
++    lo = np.searchsorted(ref, mz_cal * (1 - tol_ppm * 1e-6))
++    hi = np.searchsorted(ref, mz_cal * (1 + tol_ppm * 1e-6))
++    out = pd.DataFrame({el: np.where(asg, library[el].to_numpy()[j], 0).astype(int) for el in ELEMENTS})
++    out["theo_mz"] = np.where(asg, ref[j], np.nan)
++    out["err_ppm"] = np.where(asg, e, np.nan)
++    out["assigned"] = asg
++    out["n_candidates"] = np.where(asg, hi - lo, 0)
++    out["formula"] = [brutto_string(*t) if a else "" for t, a in zip(out[list(ELEMENTS)].itertuples(index=False), asg)]
++    return out
++
++
++def label_isotopes(table: pd.DataFrame, mz_col: str = "mz_cal", int_col: str = "intensity", noise_col: str = "noise",
++                   ppm: float = 1.0, ratio_range=(0.33, 3.0), visible_sn: float = 8.0) -> pd.DataFrame:
++    """
++    Изотопологи: пик на +1.00336 Да (13C) или +1.99580 Да (34S) от пика с формулой, с отношением интенсивностей
++    в ratio_range от ожидаемого (0.0107·C или 0.0447·S), помечается isotope = '13C' / '34S', parent = индекс
++    моноизотопного пика, и теряет собственную формулу. Пики обходятся по возрастанию массы.
++    Для формул с S добавляется S34_check: confirmed / absent (34S должен быть виден, visible_sn·шум, но не найден) /
++    not visible.
++    """
++    t = table.copy()
++    t["isotope"] = ""
++    t["parent"] = -1
++    mz = t[mz_col].to_numpy(float)
++    I = t[int_col].to_numpy(float)
++    order = np.argsort(mz)
++    ms = mz[order]
++    assigned = t["assigned"].to_numpy().copy()
++    iso = np.full(len(t), "", dtype=object)
++    parent = np.full(len(t), -1)
++    for i in order:
++        if not assigned[i] or iso[i]:
++            continue
++        for delta, nat, el, lab in ((C13_DELTA, C13_ABUNDANCE, "C", "13C"), (S34_DELTA, S34_ABUNDANCE, "S", "34S")):
++            na = t.at[t.index[i], el]
++            if na == 0:
++                continue
++            target = mz[i] + delta
++            q = int(np.clip(np.searchsorted(ms, target), 1, len(ms) - 1))
++            if abs(ms[q - 1] - target) < abs(ms[q] - target):
++                q -= 1
++            k = order[q]
++            if abs(ms[q] - target) / target * 1e6 <= ppm and k != i:
++                exp = nat * na
++                if ratio_range[0] * exp <= I[k] / I[i] <= ratio_range[1] * exp:
++                    iso[k], parent[k], assigned[k] = lab, i, False
++    t["isotope"], t["parent"] = iso, parent
++    lost = (t["assigned"].to_numpy() & ~assigned)
++    for el in ELEMENTS:
++        t.loc[lost, el] = 0
++    t.loc[lost, ["theo_mz", "err_ppm"]] = np.nan
++    t.loc[lost, "formula"] = ""
++    t.loc[lost, "n_candidates"] = 0
++    t["assigned"] = assigned
++    s34 = np.full(len(t), "", dtype=object)
++    has34 = set(parent[iso == "34S"])
++    noise = t[noise_col].to_numpy(float)
++    for i in np.where(assigned & (t["S"].to_numpy() > 0))[0]:
++        exp = S34_ABUNDANCE * t["S"].iat[i] * I[i]
++        s34[i] = "confirmed" if i in has34 else ("absent" if exp >= visible_sn * noise[i] else "not visible")
++    t["S34_check"] = s34
++    return t
++
++
++def mark_duplicates(table: pd.DataFrame) -> pd.Series:
++    """Одна формула — один пик: при повторе формулы True у всех пиков, кроме самого интенсивного."""
++    a = table[table["assigned"]]
++    dup = a.duplicated("formula", keep=False)
++    out = pd.Series(False, index=table.index)
++    if dup.any():
++        best = a[dup].groupby("formula")["intensity"].idxmax()
++        out.loc[a[dup].index.difference(best.values)] = True
++    return out
+diff --git a/HumSpectra/mass_spectra/pipeline/contaminants.py b/HumSpectra/mass_spectra/pipeline/contaminants.py
+new file mode 100644
+index 0000000..bc77b41
+--- /dev/null
++++ b/HumSpectra/mass_spectra/pipeline/contaminants.py
+@@ -0,0 +1,78 @@
++"""
++Загрязнения спектров природного органического вещества в отрицательном режиме ESI.
++"""
++from typing import Dict, Iterable
++
++import numpy as np
++import pandas as pd
++
++from .library import brutto_string
++
++
++def esi_negative_contaminants(fatty_acids=(12, 18), extra: Iterable = ()) -> Dict[str, str]:
++    """
++    Формулы типичных загрязнителей ESI(−): {формула: название}.
++
++    fatty acid            CnH2nO2, n в fatty_acids (включительно); ненасыщенные (DBE 2–4) n >= 14
++    LAS / oxidised LAS    линейные алкилбензолсульфонаты CnH(2n−6)O3S, C15–C22; гидрокси/кето-LAS
++    alkyl sulfate         CnH(2n+2)O4S, C8–C18
++    alkyl sulfonate       CnH(2n+2)O3S, C10–C18
++    alkyl ethoxysulfate   C(n+2k)H(2(n+2k)+2)O(4+k)S, n 10–16, k 1–4
++    docusate              C20H38O7S
++    PEG, PPG              H(OC2H4)nOH, n 3–22; H(OC3H6)nOH, n 3–17
++
++    Длинноцепочечные жирные кислоты (> C18) по умолчанию не входят: в природных водах это в основном
++    компоненты растительных восков, а не лабораторные загрязнения.
++    extra — дополнительные (name, C, H, O, S) или (name, C, H, O, N, S).
++    """
++    rows = []
++    lo, hi = fatty_acids
++    for n in range(lo, hi + 1):
++        rows.append(("fatty acid", n, 2 * n, 2, 0, 0))
++        if n >= 14:
++            for dbe in (2, 3, 4):
++                rows.append(("fatty acid (unsat.)", n, 2 * n + 2 - 2 * dbe, 2, 0, 0))
++    for n in range(15, 23):
++        rows += [("LAS", n, 2 * n - 6, 3, 0, 1), ("oxidised LAS", n, 2 * n - 6, 4, 0, 1), ("oxidised LAS", n, 2 * n - 8, 4, 0, 1)]
++    for n in range(8, 19):
++        rows.append(("alkyl sulfate", n, 2 * n + 2, 4, 0, 1))
++    for n in range(10, 19):
++        rows.append(("alkyl sulfonate", n, 2 * n + 2, 3, 0, 1))
++    for n in range(10, 17):
++        for k in range(1, 5):
++            rows.append(("alkyl ethoxysulfate", n + 2 * k, 2 * (n + 2 * k) + 2, 4 + k, 0, 1))
++    rows.append(("docusate", 20, 38, 7, 0, 1))
++    for n in range(3, 23):
++        rows.append(("PEG", 2 * n, 4 * n + 2, n + 1, 0, 0))
++    for n in range(3, 18):
++        rows.append(("PPG", 3 * n, 6 * n + 2, n + 1, 0, 0))
++    for r in extra:
++        rows.append(tuple(r) if len(r) == 6 else (r[0], r[1], r[2], r[3], 0, r[4]))
++    return {brutto_string(c, h, o, n_, s): name for name, c, h, o, n_, s in rows}
++
++
++def polyether_series(formulas: pd.DataFrame, steps=((2, 4, 1), (3, 6, 1)), min_length: int = 4,
++                     dbe_max: float = 2.0, hc_min: float = 1.7) -> np.ndarray:
++    """
++    Полиэфироподобные ряды: формула входит в цепочку не короче min_length с шагом C2H4O или C3H6O
++    (ряды Кендрика ПЭГ/ППГ) и сама насыщена (DBE <= dbe_max, H/C >= hc_min).
++    Без условия на насыщенность цепочки C2H4O/C3H6O находятся почти у половины формул DOM.
++    """
++    keys = list(zip(formulas["C"], formulas["H"], formulas["O"], formulas["N"], formulas["S"]))
++    present = set(keys)
++    out = np.zeros(len(keys), bool)
++    for idx, t in enumerate(keys):
++        c, h, o, n, s = t
++        if c == 0 or (1 + c - h / 2 + n / 2) > dbe_max or h / c < hc_min:
++            continue
++        for dc, dh, do in steps:
++            length, a = 1, t
++            while (a[0] + dc, a[1] + dh, a[2] + do, a[3], a[4]) in present:
++                a = (a[0] + dc, a[1] + dh, a[2] + do, a[3], a[4]); length += 1
++            a = t
++            while (a[0] - dc, a[1] - dh, a[2] - do, a[3], a[4]) in present:
++                a = (a[0] - dc, a[1] - dh, a[2] - do, a[3], a[4]); length += 1
++            if length >= min_length:
++                out[idx] = True
++                break
++    return out
+diff --git a/HumSpectra/mass_spectra/pipeline/convert.py b/HumSpectra/mass_spectra/pipeline/convert.py
+new file mode 100644
+index 0000000..b324f43
+--- /dev/null
++++ b/HumSpectra/mass_spectra/pipeline/convert.py
+@@ -0,0 +1,63 @@
++"""
++Конвертация файлов прибора (Bruker .d, Thermo .raw) в профильный mzML программой msconvert (ProteoWizard).
++
++Спектр остаётся профильным (без peakPicking): пики выделяет pipeline.peaks.pick_peaks.
++Лишние нулевые точки удаляются фильтром zeroSamples removeExtra — так конвертированы данные серии
++monitoring (msconvert 3.0.21229). msconvert можно запускать и через обёртку (Docker + Wine), путь передаётся в exe.
++"""
++import shutil
++import subprocess
++from pathlib import Path
++from typing import List, Optional, Sequence
++
++RAW_SUFFIXES = (".d", ".raw", ".wiff", ".baf")
++
++
++def msconvert_args(src, out_dir, ms_levels: str = "1-", extra_filters: Sequence[str] = ()) -> List[str]:
++    """Аргументы msconvert после имени программы: профильный mzML, zlib, zeroSamples removeExtra."""
++    args = [str(src), "-o", str(out_dir), "--mzML", "--zlib", "--filter", f"msLevel {ms_levels}",
++            "--filter", f"zeroSamples removeExtra {ms_levels}"]
++    for f in extra_filters:
++        args += ["--filter", f]
++    return args
++
++
++def convert_to_mzml(src, out_dir, exe: str = "msconvert", overwrite: bool = False, timeout: Optional[float] = 1800,
++                    **kwargs) -> Path:
++    """
++    Конвертирует один файл прибора в out_dir/<имя>.mzML; уже существующий результат не пересчитывается.
++
++    Return
++    ------
++    Path к mzML
++    """
++    src, out_dir = Path(src), Path(out_dir)
++    out = out_dir / (src.stem + ".mzML")
++    if out.exists() and not overwrite:
++        return out
++    exe_path = shutil.which(exe) or exe
++    out_dir.mkdir(parents=True, exist_ok=True)
++    res = subprocess.run([exe_path] + msconvert_args(src, out_dir, **kwargs), capture_output=True, text=True, timeout=timeout)
++    if res.returncode != 0 or not out.exists():
++        raise RuntimeError(f"msconvert ({res.returncode}) не создал {out}:\n{res.stdout[-1500:]}\n{res.stderr[-1500:]}")
++    return out
++
++
++def find_inputs(root, skip_dirs=("SN_",)) -> List[Path]:
++    """
++    Все спектры в папке и подпапках: файлы прибора (.d — это папка) и .mzML. Папки, начинающиеся с skip_dirs
++    (результаты apply_snr и т.п.), пропускаются; .mzML с тем же именем, что и файл прибора, считается его конвертацией.
++    """
++    root = Path(root)
++    found = {}
++    for p in sorted(root.rglob("*")):
++        rel = p.relative_to(root).parts
++        if any(part.startswith(skip_dirs) for part in rel[:-1]) or any(part.lower().endswith(".d") for part in rel[:-1]):
++            continue
++        if p.suffix.lower() in RAW_SUFFIXES or p.suffix.lower() == ".mzml":
++            found.setdefault(str(p.parent / p.stem), []).append(p)
++    out = []
++    for key, paths in found.items():
++        mz = [p for p in paths if p.suffix.lower() == ".mzml"]
++        out.append(mz[0] if mz else paths[0])
++    return out
+diff --git a/HumSpectra/mass_spectra/pipeline/descriptors.py b/HumSpectra/mass_spectra/pipeline/descriptors.py
+new file mode 100644
+index 0000000..9497cf9
+--- /dev/null
++++ b/HumSpectra/mass_spectra/pipeline/descriptors.py
+@@ -0,0 +1,81 @@
++"""
++Дескрипторы формул и проб. Определения совпадают с mass_descriptors (dbe, dbe_o, dbe_oc, ai, nosc, cram,
++mol_class(how='laszakovits'), get_squares_vk(square_indices='standard')), но вычисляются векторно;
++добавлен AI_mod (Koch & Dittmar 2006, с 0.5·O).
++AI и AI_mod по Koch & Dittmar: при DBE_AI <= 0 или CAI <= 0 индекс равен 0 (md.ai в этом случае возвращает
++отношение как есть, в том числе положительное при обоих отрицательных).
++"""
++from typing import Dict
++
++import numpy as np
++import pandas as pd
++
++LASZAKOVITS = (("lignin", .86, 1.34, .21, .44), ("tannin", .7, 1.01, .16, .84), ("peptide", 1.33, 1.84, .17, .48),
++               ("lipid", 1.34, 2.18, .01, .35), ("carbohydrate", 1.53, 2.2, .56, 1.23), ("aminosugar", 1.62, 2.35, .56, .95))
++HC_BINS = ((1.8, 2.2), (1.4, 1.8), (1, 1.4), (0.6, 1), (0, 0.6))
++OC_BINS = ((0, .25), (.25, .5), (.5, .75), (.75, 1))
++STANDARD_SQUARES = {(0, 0): 5, (0, 1): 10, (0, 2): 15, (0, 3): 20, (1, 0): 4, (1, 1): 9, (1, 2): 14, (1, 3): 19,
++                    (2, 0): 3, (2, 1): 8, (2, 2): 13, (2, 3): 18, (3, 0): 2, (3, 1): 7, (3, 2): 12, (3, 3): 17,
++                    (4, 0): 1, (4, 1): 6, (4, 2): 11, (4, 3): 16}
++METRICS = ("mz", "C", "H", "O", "N", "S", "H/C", "O/C", "DBE", "DBE-O", "DBE-OC", "AI", "AI_mod", "NOSC")
++
++
++def formula_metrics(F: pd.DataFrame) -> pd.DataFrame:
++    """
++    Добавляет к таблице формул (колонки C, H, O, N, S) H/C, O/C, DBE, DBE-O, DBE-OC, AI, AI_mod, NOSC, CRAM,
++    class_laszakovits, elemental_class (CHO/CHON/CHOS/CHONS) и square (D01–D20, стандартная нумерация get_squares_vk).
++    """
++    F = F.copy()
++    C, H, O, N, S = (F[c].astype(float) for c in "CHONS")
++    F["H/C"], F["O/C"] = H / C, O / C
++    F["DBE"] = 1 + C - 0.5 * (H - N)
++    F["DBE-O"] = F["DBE"] - O
++    F["DBE-OC"] = (F["DBE"] - O) / C
++    dbe_ai, cai = 1 + C - O - S - 0.5 * (H + N), C - O - N - S
++    F["AI"] = np.where(cai > 0, np.clip(dbe_ai / np.where(cai > 0, cai, 1), 0, None), 0.0)
++    dbe_m, cai_m = 1 + C - 0.5 * O - S - 0.5 * (H + N), C - 0.5 * O - N - S
++    F["AI_mod"] = np.where(cai_m > 0, np.clip(dbe_m / np.where(cai_m > 0, cai_m, 1), 0, None), 0.0)
++    F["NOSC"] = 4 - (4 * C + H - 2 * O - 3 * N - 2 * S) / C
++    d, Oz = F["DBE"], O.replace(0, np.nan)
++    F["CRAM"] = ((d / C >= .3) & (d / C <= .68) & (d / H >= .2) & (d / H <= .95) & (O > 0)
++                 & (d / Oz >= .77) & (d / Oz <= 1.75)).fillna(False).astype(bool)
++    cls = np.full(len(F), "undefinded", dtype=object)
++    free = np.ones(len(F), bool)
++    for name, a, b, c, e in LASZAKOVITS:
++        m = free & (F["H/C"] >= a).to_numpy() & (F["H/C"] <= b).to_numpy() & (F["O/C"] >= c).to_numpy() & (F["O/C"] <= e).to_numpy()
++        cls[m] = name
++        free &= ~m
++    F["class_laszakovits"] = cls
++    F["elemental_class"] = np.where(S > 0, np.where(N > 0, "CHONS", "CHOS"), np.where(N > 0, "CHON", "CHO"))
++    sq = np.zeros(len(F), int)
++    for r, (h0, h1) in enumerate(HC_BINS):
++        for c, (o0, o1) in enumerate(OC_BINS):
++            m = ((F["O/C"] >= o0) & (F["O/C"] < o1) & (F["H/C"] >= h0) & (F["H/C"] < h1)).to_numpy()
++            sq[m] = STANDARD_SQUARES[(r, c)]
++    F["square"] = [f"D{v:02d}" if v else "" for v in sq]
++    return F
++
++
++def sample_descriptors(F: pd.DataFrame) -> Dict[str, float]:
++    """
++    Дескрипторы пробы по таблице formula_metrics: доли по числу формул (классы, CRAM, классы Ласаковича, D01–D20),
++    средние без весов (mean_*) и взвешенные по интенсивности (wmean_*).
++    """
++    out = {"n_formulas": int(len(F))}
++    if len(F) == 0:
++        return out
++    w = F["intensity"] / F["intensity"].sum() if "intensity" in F else pd.Series(1 / len(F), index=F.index)
++    for k in ("CHO", "CHON", "CHOS", "CHONS"):
++        out[k] = float((F["elemental_class"] == k).mean())
++    out["CRAM"] = float(F["CRAM"].mean())
++    for name, *_ in LASZAKOVITS:
++        out[f"lasz_{name}"] = float((F["class_laszakovits"] == name).mean())
++    out["lasz_undefinded"] = float((F["class_laszakovits"] == "undefinded").mean())
++    for i in range(1, 21):
++        out[f"D{i:02d}"] = float((F["square"] == f"D{i:02d}").mean())
++    for k in METRICS:
++        col = "theo_mz" if k == "mz" and "theo_mz" in F else k
++        if col in F:
++            out[f"mean_{k}"] = float(F[col].mean())
++            out[f"wmean_{k}"] = float(np.sum(w * F[col]))
++    return out
+diff --git a/HumSpectra/mass_spectra/pipeline/library.py b/HumSpectra/mass_spectra/pipeline/library.py
+new file mode 100644
+index 0000000..f2d41c9
+--- /dev/null
++++ b/HumSpectra/mass_spectra/pipeline/library.py
+@@ -0,0 +1,76 @@
++"""
++Библиотека формул-кандидатов для приписывания пиков (ионы заданного режима).
++
++Строится через brutto.brutto_gen с правилами (0.25 < H/C < 2.2, O/C < 1, DBE−O <= 10,
++азотная чётность). Диапазоны элементов в brutto_gen — полуинтервалы: {'N': (0, 2)} даёт N = 0–1.
++"""
++from functools import lru_cache
++from typing import Dict, Optional, Tuple
++
++import numpy as np
++import pandas as pd
++
++from ..brutto import brutto as ms_brutto
++
++ELECTRON = 0.00054858
++PROTON_H = 1.007825
++C13_DELTA = 1.0033548
++S34_DELTA = 1.995796
++C13_ABUNDANCE = 0.0107      # доля 13C на атом C (отношение M+1/M ≈ 0.0107·C)
++S34_ABUNDANCE = 0.0447      # отношение 34S/32S на атом S
++
++# C 4–50, H 4–100, O 0–25, N 0–1, S 0–1 (полуинтервалы brutto_gen)
++DEFAULT_ELEMENTS: Dict[str, Tuple[int, int]] = {"C": (4, 51), "H": (4, 101), "O": (0, 26), "N": (0, 2), "S": (0, 2)}
++
++
++def ion_shift(sign: str = "-") -> float:
++    """Масса, которую нужно вычесть из нейтральной массы, чтобы получить m/z иона (z = 1)."""
++    if sign == "-":
++        return PROTON_H - ELECTRON
++    if sign == "+":
++        return -(PROTON_H - ELECTRON)
++    if sign == "0":
++        return 0.0
++    raise ValueError('sign должен быть "-", "+" или "0"')
++
++
++@lru_cache(maxsize=8)
++def _library_cached(elems_key: Tuple, sign: str) -> pd.DataFrame:
++    elems = dict(elems_key)
++    t = ms_brutto.brutto_gen(elems, rules=True).reset_index(drop=True)
++    for el in "CHONS":
++        if el not in t:
++            t[el] = 0
++    t["mz"] = t["mass"] - ion_shift(sign)
++    return t.sort_values("mz").reset_index(drop=True)
++
++
++def formula_library(elements: Optional[Dict[str, Tuple[int, int]]] = None, sign: str = "-") -> pd.DataFrame:
++    """
++    Таблица формул: колонки C, H, O, N, S, mass (нейтральная), mz (ион, z = 1), отсортирована по mz.
++    """
++    elems = DEFAULT_ELEMENTS if elements is None else elements
++    return _library_cached(tuple(sorted(elems.items())), sign).copy()
++
++
++def cho_subset(library: pd.DataFrame) -> pd.DataFrame:
++    """Формулы CHO с O >= 1 — калибранты."""
++    m = (library["O"] >= 1)
++    for el in ("N", "S"):
++        if el in library:
++            m &= library[el] == 0
++    return library[m].reset_index(drop=True)
++
++
++def nearest(ref: np.ndarray, x: np.ndarray):
++    """Ближайшее значение отсортированного ref для каждого x: (индекс, ошибка ppm = (x − ref)/ref·1e6)."""
++    ref = np.asarray(ref, float)
++    x = np.asarray(x, float)
++    i = np.clip(np.searchsorted(ref, x), 1, len(ref) - 1)
++    j = np.where(np.abs(ref[i - 1] - x) < np.abs(ref[i] - x), i - 1, i)
++    return j, (x - ref[j]) / ref[j] * 1e6
++
++
++def brutto_string(c, h, o, n=0, s=0) -> str:
++    """Запись формулы в стиле HumSpectra (C, H, N, O, S)."""
++    return f"C{c}H{h}" + (f"N{n}" if n else "") + (f"O{o}" if o else "") + (f"S{s}" if s else "")
+diff --git a/HumSpectra/mass_spectra/pipeline/noise.py b/HumSpectra/mass_spectra/pipeline/noise.py
+new file mode 100644
+index 0000000..af0fc4b
+--- /dev/null
++++ b/HumSpectra/mass_spectra/pipeline/noise.py
+@@ -0,0 +1,124 @@
++"""
++Шум профильного FT-ICR спектра и связь порога по перцентилю с отношением сигнал/шум.
++
++Уровень шума — медиана интенсивностей точек профиля после итеративного σ-клиппинга
++(точки сигнала отбрасываются, остаётся шумовой фон). Шум FT-ICR растёт с m/z
++(в наших сериях примерно вдвое от m/z 200 к 1000), поэтому для порога пиков
++используется локальный шум, оценённый в окнах по m/z.
++"""
++from typing import Optional, Tuple
++
++import numpy as np
++
++H_DEFECT = 1.007825 - 1.0
++O_DEFECT = 15.994915 - 16.0
++
++
++def robust_noise(intensity: np.ndarray, n_sigma: float = 3.0, iters: int = 20) -> Tuple[float, float, int]:
++    """
++    Медиана и σ (1.4826·MAD) шумового фона с итеративным σ-клиппингом.
++
++    Parameters
++    ----------
++    intensity: np.ndarray
++        Интенсивности точек профиля (нулевые точки не учитываются)
++    n_sigma: float
++        Optional. Default 3. Точки выше медиана + n_sigma·σ отбрасываются на каждой итерации
++
++    Return
++    ------
++    (медиана шума, σ шума, число оставшихся точек); (nan, nan, 0), если точек меньше 50
++    """
++    x = np.asarray(intensity, float)
++    x = x[x > 0]
++    if len(x) < 50:
++        return np.nan, np.nan, 0
++    for _ in range(iters):
++        med = np.median(x)
++        sig = 1.4826 * np.median(np.abs(x - med))
++        if sig <= 0:
++            break
++        keep = x <= med + n_sigma * sig
++        if keep.all():
++            break
++        x = x[keep]
++    med = float(np.median(x))
++    return med, float(1.4826 * np.median(np.abs(x - med))), len(x)
++
++
++def local_noise(mz: np.ndarray, intensity: np.ndarray, window: float = 50.0,
++                min_points: int = 2000) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
++    """
++    Локальный шум: robust_noise в окнах шириной window Да, линейно интерполированный по m/z.
++
++    Return
++    ------
++    (шум в каждой точке mz, центры окон, шум в окнах)
++    """
++    mz = np.asarray(mz, float)
++    intensity = np.asarray(intensity, float)
++    edges = np.arange(np.floor(mz.min() / window) * window, mz.max() + window, window)
++    centers, values = [], []
++    for a, b in zip(edges[:-1], edges[1:]):
++        sel = (mz >= a) & (mz < b)
++        if sel.sum() >= min_points:
++            med, _, _ = robust_noise(intensity[sel])
++            if np.isfinite(med) and med > 0:
++                centers.append((a + b) / 2)
++                values.append(med)
++    if not centers:
++        med, _, _ = robust_noise(intensity)
++        return np.full(len(mz), med), np.array([mz.mean()]), np.array([med])
++    centers, values = np.array(centers), np.array(values)
++    return np.interp(mz, centers, values), centers, values
++
++
++def mass_defect_gap_mask(mz: np.ndarray, hc_max: float = 2.2, oc_min: float = 0.0,
++                         hc_min: float = 0.2, oc_max: float = 1.2, margin: float = 0.03,
++                         min_width: float = 0.15) -> np.ndarray:
++    """
++    Точки в «пустых» областях дефекта масс, где не бывает однозарядных ионов CHO(NS).
++
++    Дефект массы формулы растёт пропорционально массе: d ≈ m·k(H/C, O/C). Допустимый дефект
++    при массе m — [m·k_lo − margin, m·k_hi + margin], где k_hi — самые насыщенные ионы
++    (hc_max, oc_min), k_lo — самые окисленные (hc_min, oc_max). Всё вне этого интервала
++    (по модулю 1 Да) — пустая зона. При m/z выше ~550 зона закрывается.
++    """
++    mz = np.asarray(mz, float)
++
++    def k(hc, oc):
++        return (hc * H_DEFECT + oc * O_DEFECT) / (12 + hc * 1.007825 + oc * 15.994915)
++
++    d_lo = mz * k(hc_min, oc_max) - margin
++    d_hi = mz * k(hc_max, oc_min) + margin
++    allowed = d_hi - d_lo
++    pos = np.mod(mz - d_lo, 1.0)
++    return (pos > allowed) & (1.0 - allowed >= min_width)
++
++
++def gap_noise(mz: np.ndarray, intensity: np.ndarray, **gap_kwargs) -> Tuple[float, float, int]:
++    """Шум по пустым зонам дефекта масс (robust_noise по точкам mass_defect_gap_mask)."""
++    m = mass_defect_gap_mask(mz, **gap_kwargs)
++    if m.sum() < 50:
++        return np.nan, np.nan, 0
++    return robust_noise(np.asarray(intensity)[m])
++
++
++def percentile_threshold(intensity: np.ndarray, percentile: float) -> float:
++    """Порог по перцентилю ровно как в raw_data_process.extract_mass_list (все точки, включая нули)."""
++    return float(np.percentile(np.asarray(intensity, float), percentile))
++
++
++def percentile_to_sn(intensity: np.ndarray, percentile: float, noise: float) -> float:
++    """S/N порога, заданного перцентилем: порог / медиана шума."""
++    return percentile_threshold(intensity, percentile) / noise
++
++
++def sn_to_percentile(intensity: np.ndarray, sn: float, noise: float) -> float:
++    """
++    Перцентиль, при котором np.percentile (как в extract_mass_list) даёт наименьшую точку
++    не ниже sn·noise: ранг k = число точек ниже порога, перцентиль = 100·k/(n − 1).
++    """
++    s = np.sort(np.asarray(intensity, float))
++    k = int(np.searchsorted(s, sn * noise, side="left"))
++    return 100.0 * k / (len(s) - 1)
+diff --git a/HumSpectra/mass_spectra/pipeline/peak_calibration.py b/HumSpectra/mass_spectra/pipeline/peak_calibration.py
+new file mode 100644
+index 0000000..4bd50f3
+--- /dev/null
++++ b/HumSpectra/mass_spectra/pipeline/peak_calibration.py
+@@ -0,0 +1,165 @@
++"""
++Калибровка шкалы масс по пикам самого спектра (внутренние калибранты CHO, подтверждённые 13C).
++
++1. Грубая модель err = a + b·(m − 400)/100 (ppm): преобразование Хафа по сильным пикам и формулам CHO;
++   |a| <= max_shift_ppm, |b| <= max_slope.
++2. Калибранты — пики S/N >= calib_sn, у которых ближайшая формула CHO лежит в окне 2 → 1.2 → 0.8 → 0.6 ppm
++   от текущей модели и есть изотополог 13C с правдоподобной интенсивностью (там, где он должен быть виден).
++3. Модель ошибки — calibration._fit_error_model (как в etalon_error): робастный LOWESS-тренд и, если это
++   уменьшает ошибку на отложенных калибрантах (5-кратная перекрёстная проверка), две гармоники по 1/m
++   с периодом прибора и амплитудой, меняющейся с массой. Вне диапазона калибрантов поправка не экстраполируется.
++4. Точность спектра — σ (1.4826·MAD) ошибок сильных пиков с подтверждённым 13C; окно приписывания = 3σ в пределах [0.5, 1.0] ppm.
++"""
++from typing import Callable, Dict, Optional, Tuple
++
++import numpy as np
++import pandas as pd
++
++from ..calibration.calibration import _cv_error_model, _find_period, _fit_error_model
++from .library import C13_ABUNDANCE, C13_DELTA, nearest
++
++
++def isotope13_consistent(mz: np.ndarray, intensity: np.ndarray, carbons: np.ndarray, noise: np.ndarray,
++                         all_mz_sorted: np.ndarray, all_int_sorted: np.ndarray,
++                         visible_sn: float = 8.0, ppm: float = 1.5, ratio_range=(0.5, 2.0)) -> np.ndarray:
++    """
++    Согласие формулы с изотопом 13C. Если пик 13C должен быть виден (0.0107·C·I >= visible_sn·шум), он обязан
++    найтись на +1.00336 Да (±ppm) с отношением интенсивностей в ratio_range от ожидаемого; иначе проверка пропускается.
++    Разность масс не зависит от калибровки, поэтому проверка работает и до неё.
++    """
++    exp = C13_ABUNDANCE * np.asarray(carbons, float)
++    j, e = nearest(all_mz_sorted, np.asarray(mz) + C13_DELTA)
++    found = np.abs(e) <= ppm
++    ratio = np.where(found, all_int_sorted[j] / np.asarray(intensity), 0.0)
++    visible = exp * np.asarray(intensity) >= visible_sn * np.asarray(noise)
++    good = found & (ratio >= ratio_range[0] * exp) & (ratio <= ratio_range[1] * exp)
++    return np.where(visible, good, True)
++
++
++def _coarse_hough(x: np.ndarray, ref: np.ndarray, max_shift: float, max_slope: float,
++                  slope_step: float = 0.1, bin_ppm: float = 0.25) -> Tuple[float, float, int]:
++    """Прямая err = a + b·(m − 400)/100, на которой лежит больше всего пиков (каждый пик голосует раз в ячейке)."""
++    xs = (x - 400.0) / 100.0
++    span = max_shift + max_slope * np.abs(xs).max()
++    lo = np.searchsorted(ref, x * (1 - span * 1e-6))
++    hi = np.searchsorted(ref, x * (1 + span * 1e-6))
++    cnt = hi - lo
++    pk = np.repeat(np.arange(len(x)), cnt)
++    rf = np.repeat(lo, cnt) + (np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt))
++    err = (x[pk] - ref[rf]) / ref[rf] * 1e6
++    nb = int(round(2 * max_shift / bin_ppm))
++    best = (0, 0.0, 0.0)
++    for b in np.arange(-max_slope, max_slope + slope_step / 2, slope_step):
++        a = err - b * xs[pk]
++        ins = np.abs(a) < max_shift
++        if not ins.any():
++            continue
++        bins = np.clip(np.floor((a[ins] + max_shift) / bin_ppm).astype(int), 0, nb - 1)
++        key = np.unique(pk[ins] * nb + bins)
++        votes = np.convolve(np.bincount(key % nb, minlength=nb), [1, 1, 1], "same")
++        k = int(np.argmax(votes))
++        if votes[k] > best[0]:
++            best = (int(votes[k]), -max_shift + (k + 0.5) * bin_ppm, float(b))
++    return best[1], best[2], best[0]
++
++
++def calibrate_peaks(peaks: pd.DataFrame, cho: pd.DataFrame, calib_sn: float = 10.0, n_strong: int = 1500,
++                    max_shift_ppm: float = 5.0, max_slope: float = 2.0, periodic: bool = True,
++                    period_range: Tuple[float, float] = (1.40e-5, 1.48e-5),
++                    tolerances=(2.0, 1.2, 0.8, 0.6), min_calibrants: int = 30) -> Tuple[Callable, Optional[Dict]]:
++    """
++    Модель ошибки масс спектра по его собственным пикам.
++
++    Parameters
++    ----------
++    peaks: pd.DataFrame
++        Результат peaks.pick_peaks (mz, intensity, noise, SN)
++    cho: pd.DataFrame
++        Формулы CHO (library.cho_subset): колонки mz, C
++    periodic: bool
++        Optional. Default True. Проверять периодическую ошибку по 1/m (период ищется в period_range)
++
++    Return
++    ------
++    (model, report): model(m) — ошибка в ppm (измерено − теория) при m/z m; исправленная масса m / (1 + model(m)·1e-6).
++    report — dict (n, mz_min, mz_max, rms, mad, coarse_a, coarse_b, trend_frac, period, cv, corr_*); None, если калибрантов мало
++    (тогда model ≡ грубая прямая или 0).
++    """
++    pm, pI, pn = (peaks[c].to_numpy(float) for c in ("mz", "intensity", "noise"))
++    sn = pI / pn
++    cm, cc = cho["mz"].to_numpy(float), cho["C"].to_numpy(float)
++    order = np.argsort(-pI)
++    strong = order[sn[order] >= calib_sn][:n_strong]
++    if len(strong) < min_calibrants:
++        return (lambda m: np.zeros_like(np.asarray(m, float))), None
++    a0, b0, votes = _coarse_hough(pm[strong], cm, max_shift_ppm, max_slope)
++    model = lambda m, a=a0, b=b0: a + b * (np.asarray(m, float) - 400.0) / 100.0
++    srt = np.argsort(pm)
++    ms, Is = pm[srt], pI[srt]
++    use = order[sn[order] >= calib_sn][:4000]
++    X = pm[use]
++    report, per, frac, cv = None, None, 0.35, {}
++    for it, tol in enumerate(tolerances):
++        j, e = nearest(cm, X / (1 + model(X) * 1e-6))
++        ok = (np.abs(e) <= tol) & isotope13_consistent(X, pI[use], cc[j], pn[use], ms, Is)
++        if ok.sum() < min_calibrants:
++            break
++        xx = X[ok]
++        yy = (X[ok] - cm[j[ok]]) / cm[j[ok]] * 1e6
++        if it == 1:
++            frac, per = 0.35, None
++            if periodic:
++                tr0, _ = _fit_error_model(xx, yy, 0.35, None, 2, 50.0, iters=2)
++                s_ = np.argsort(xx)
++                P0, _ = _find_period(xx[s_], (yy - tr0(xx))[s_], period_range, n=800)
++                scores = {(f, p): _cv_error_model(xx, yy, f, p, 2, 50.0) for f in (0.25, 0.5) for p in (None, P0)}
++                frac, per = min(scores, key=scores.get)
++                f_np = min((k for k in scores if k[1] is None), key=scores.get)
++                if per is not None and scores[(frac, per)] > 0.95 * scores[f_np]:
++                    frac, per = f_np
++                cv = {f"{k[0]}/{'P' if k[1] else '-'}": round(v, 4) for k, v in scores.items()}
++        em, w = _fit_error_model(xx, yy, frac, per if it >= 1 else None, 2, 50.0)
++        model = em
++        r = yy - em(xx)
++        keep = w > 0
++        report = dict(n=int(keep.sum()), mz_min=float(xx.min()), mz_max=float(xx.max()),
++                      rms=float(np.sqrt(np.mean(r[keep] ** 2))), mad=float(1.4826 * np.median(np.abs(r[keep]))),
++                      coarse_a=float(a0), coarse_b=float(b0), coarse_votes=votes, trend_frac=frac,
++                      period=None if per is None else float(per), cv=cv,
++                      corr_at_min=float(np.ravel(em(np.array([xx.min()])))[0]),
++                      corr_at_max=float(np.ravel(em(np.array([xx.max()])))[0]),
++                      corr_median=float(np.median(em(xx))))
++    return model, report
++
++
++def mass_accuracy(peaks: pd.DataFrame, mz_cal: np.ndarray, cho: pd.DataFrame, sn_min: float = 20.0,
++                  window_ppm: float = 2.0, min_n: int = 30) -> Tuple[float, int]:
++    """σ (1.4826·MAD) ошибок сильных пиков с CHO-формулой в ±window_ppm и подтверждённым 13C; (nan, n), если пиков мало."""
++    pm, pI, pn = (peaks[c].to_numpy(float) for c in ("mz", "intensity", "noise"))
++    s = np.where(pI / pn >= sn_min)[0]
++    if len(s) == 0:
++        return np.nan, 0
++    j, e = nearest(cho["mz"].to_numpy(float), np.asarray(mz_cal)[s])
++    srt = np.argsort(pm)
++    ok = (np.abs(e) <= window_ppm) & isotope13_consistent(pm[s], pI[s], cho["C"].to_numpy(float)[j], pn[s], pm[srt], pI[srt])
++    if ok.sum() < min_n:
++        return np.nan, int(ok.sum())
++    return float(1.4826 * np.median(np.abs(e[ok] - np.median(e[ok])))), int(ok.sum())
++
++
++def offset_calibration(peaks: pd.DataFrame, ref_mz_raw: np.ndarray, ref_model: Callable,
++                       window_ppm: float = 5.0) -> Tuple[Callable, Dict]:
++    """
++    Калибровка спектра без своих калибрантов (бланк растворителя) по пробе того же дня:
++    поправка пробы + сдвиг, найденный как мода разностей масс общих пиков (сырые массы).
++    """
++    pm = peaks["mz"].to_numpy(float)
++    _, e = nearest(np.sort(np.asarray(ref_mz_raw, float)), pm)
++    near = np.abs(e) < window_ppm
++    h, ed = np.histogram(e[near], bins=np.arange(-window_ppm, window_ppm + 0.01, 0.1))
++    k = int(np.argmax(np.convolve(h, [1, 1, 1], "same")))
++    c0 = ed[k] + 0.05
++    sel = near & (np.abs(e - c0) < 0.5)
++    off = float(np.median(e[sel])) if sel.sum() else 0.0
++    model = lambda m, f=ref_model, o=off: f(m) + o
++    return model, dict(method="reference sample + offset", offset_ppm=off, n_common=int(sel.sum()))
+diff --git a/HumSpectra/mass_spectra/pipeline/peaks.py b/HumSpectra/mass_spectra/pipeline/peaks.py
+new file mode 100644
+index 0000000..457e162
+--- /dev/null
++++ b/HumSpectra/mass_spectra/pipeline/peaks.py
+@@ -0,0 +1,139 @@
++"""
++Чтение профильных mzML и выделение пиков с порогом по локальному S/N.
++"""
++import base64
++import warnings
++import xml.etree.ElementTree as ET
++import zlib
++from pathlib import Path
++from typing import Optional, Tuple
++
++import numpy as np
++import pandas as pd
++
++from .noise import local_noise
++
++
++def _local(tag):
++    return tag.rsplit("}", 1)[-1]
++
++
++def _read_mzml_builtin(path, ms_level=1):
++    out = []
++    for _, el in ET.iterparse(str(path), events=("end",)):
++        if _local(el.tag) != "spectrum":
++            continue
++        level = None
++        for cv in el:
++            if _local(cv.tag) == "cvParam" and cv.get("accession") == "MS:1000511":
++                level = int(cv.get("value"))
++        if level == ms_level:
++            mz = it = None
++            for bda in el.iter():
++                if _local(bda.tag) != "binaryDataArray":
++                    continue
++                acc = {c.get("accession") for c in bda if _local(c.tag) == "cvParam"}
++                if acc & {"MS:1002312", "MS:1002313", "MS:1002314"}:
++                    raise ValueError(f"{path}: numpress не поддерживается встроенным чтением — установите pyopenms")
++                raw = base64.b64decode(next(c for c in bda if _local(c.tag) == "binary").text or "")
++                if "MS:1000574" in acc:
++                    raw = zlib.decompress(raw)
++                arr = np.frombuffer(raw, dtype="<f8" if "MS:1000523" in acc else "<f4").astype(float)
++                if "MS:1000514" in acc:
++                    mz = arr
++                elif "MS:1000515" in acc:
++                    it = arr
++            if mz is not None and it is not None:
++                out.append((mz, it))
++        el.clear()
++    return out
++
++
++def read_profile(path, ms_level: int = 1, use_pyopenms: Optional[bool] = None) -> Tuple[np.ndarray, np.ndarray, int]:
++    """
++    Профильный спектр уровня ms_level из mzML.
++
++    Несколько сканов на одной сетке m/z суммируются (усреднение профиля до выделения пиков);
++    сканы на разных сетках не объединяются — берётся скан с наибольшим числом точек.
++
++    Parameters
++    ----------
++    path: str | Path
++        Путь к mzML
++    use_pyopenms: bool
++        Optional. None — pyopenms, если установлен, иначе встроенное чтение (numpy)
++
++    Return
++    ------
++    (mz, intensity, число сканов)
++    """
++    spectra = None
++    if use_pyopenms is not False:
++        try:
++            from pyopenms import MSExperiment, MzMLFile  # type: ignore
++            exp = MSExperiment()
++            MzMLFile().load(str(path), exp)
++            spectra = [tuple(np.asarray(a, float) for a in s.get_peaks()) for s in exp if s.getMSLevel() == ms_level]
++        except ImportError:
++            if use_pyopenms:
++                raise
++    if spectra is None:
++        spectra = _read_mzml_builtin(path, ms_level)
++    if not spectra:
++        raise ValueError(f"{path}: нет спектров MS{ms_level}")
++    if len(spectra) == 1:
++        return spectra[0][0], spectra[0][1], 1
++    if all(len(s[0]) == len(spectra[0][0]) and np.allclose(s[0], spectra[0][0]) for s in spectra):
++        return spectra[0][0], np.sum([s[1] for s in spectra], axis=0), len(spectra)
++    warnings.warn(f"{path}: {len(spectra)} сканов на разных сетках m/z — используется самый длинный")
++    s = max(spectra, key=lambda t: len(t[0]))
++    return s[0], s[1], len(spectra)
++
++
++def looks_centroided(mz: np.ndarray, max_rel_step: float = 2e-6) -> bool:
++    """Та же эвристика, что raw_data_process._looks_centroided: шаг между точками профиля ~1e-7·m/z."""
++    mz = np.asarray(mz, float)
++    return len(mz) > 10 and float(np.median(np.diff(mz) / mz[:-1])) > max_rel_step
++
++
++def pick_peaks(mz: np.ndarray, intensity: np.ndarray, noise: Optional[np.ndarray] = None,
++               sn: float = 6.0, noise_window: float = 50.0) -> pd.DataFrame:
++    """
++    Пики профиля: локальные максимумы с вершиной >= sn·локальный шум. Верхнего среза нет.
++
++    Центроид — вершина параболы по логарифмам интенсивностей трёх верхних точек (для гауссова
++    пика это точная вершина); если соседние точки нулевые — обычная парабола. Интенсивность — высота вершины.
++
++    Parameters
++    ----------
++    mz, intensity: np.ndarray
++        Профиль (по возрастанию m/z)
++    noise: np.ndarray
++        Optional. Шум в каждой точке; None — noise.local_noise(mz, intensity, noise_window)
++    sn: float
++        Optional. Default 6. Порог S/N по локальному шуму
++
++    Return
++    ------
++    pd.DataFrame: mz, intensity, noise, SN, apex (индекс точки вершины)
++    """
++    mz = np.asarray(mz, float)
++    I = np.asarray(intensity, float)
++    if noise is None:
++        noise, _, _ = local_noise(mz, I, noise_window)
++    mid = I[1:-1]
++    k = np.where((mid >= I[:-2]) & (mid > I[2:]) & (mid >= sn * noise[1:-1]))[0] + 1
++    y0, y1, y2 = I[k - 1], I[k], I[k + 1]
++    pos = (y0 > 0) & (y2 > 0)
++    l0, l1, l2 = (np.log(np.where(pos, v, 1.0)) for v in (y0, y1, y2))
++    den_l = l0 - 2 * l1 + l2
++    den = y0 - 2 * y1 + y2
++    use_log = pos & (den_l < 0)
++    d = np.where(use_log, 0.5 * (l0 - l2) / np.where(use_log, den_l, -1.0),
++                 np.where(den < 0, 0.5 * (y0 - y2) / np.where(den < 0, den, -1.0), 0.0))
++    d = np.clip(d, -0.5, 0.5)
++    step = (mz[k + 1] - mz[k - 1]) / 2
++    height = np.where(use_log, np.exp(l1 - 0.25 * (l0 - l2) * d), y1)
++    out = pd.DataFrame({"mz": mz[k] + d * step, "intensity": height, "noise": noise[k], "apex": k})
++    out["SN"] = out["intensity"] / out["noise"]
++    return out.reset_index(drop=True)
+diff --git a/HumSpectra/mass_spectra/pipeline/run.py b/HumSpectra/mass_spectra/pipeline/run.py
+new file mode 100644
+index 0000000..50b27e4
+--- /dev/null
++++ b/HumSpectra/mass_spectra/pipeline/run.py
+@@ -0,0 +1,319 @@
++"""
++Полный конвейер FT-ICR MS: файл прибора (.d) → профильный mzML → пики → калибровка → формулы → изотопы →
++загрязнения → дескрипторы → сравнение групп.
++
++Пример
++------
++>>> from HumSpectra.mass_spectra.pipeline import PipelineParams, run_batch
++>>> run_batch("D:/lab/monitoring", "D:/lab/final_spectra", blank="D:/lab/monitoring/2026_01_28/MeOH_000001",
++...           groups={"Baikal": r"SLB", "Solzan": r"SL\\d"}, exclude=["ADOM-SLB-BO-3_000001"])
++"""
++import json
++import re
++import warnings
++from dataclasses import asdict, dataclass, field
++from pathlib import Path
++from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
++
++import numpy as np
++import pandas as pd
++
++from . import assignment as asg
++from .contaminants import esi_negative_contaminants, polyether_series
++from .convert import RAW_SUFFIXES, convert_to_mzml, find_inputs
++from .descriptors import formula_metrics, sample_descriptors
++from .library import DEFAULT_ELEMENTS, cho_subset, formula_library
++from .noise import local_noise
++from .peak_calibration import calibrate_peaks, mass_accuracy, offset_calibration
++from .peaks import looks_centroided, pick_peaks, read_profile
++from .statistics import compare_groups
++
++
++@dataclass
++class PipelineParams:
++    """Параметры обработки (значения по умолчанию — те, что использованы для серии Солзан/Байкал, 11.11.2026)."""
++    sn: float = 6.0                          # порог пиков: вершина >= sn · локальный шум
++    noise_window: float = 50.0               # окно оценки локального шума, Да
++    sign: str = "-"                          # режим ионизации
++    elements: Dict[str, Tuple[int, int]] = field(default_factory=lambda: dict(DEFAULT_ELEMENTS))
++    calib_sn: float = 10.0                   # калибранты — пики не слабее
++    max_shift_ppm: float = 5.0               # поиск грубого сдвига
++    max_slope: float = 2.0                   # ppm на 100 Да
++    periodic: bool = True                    # проверять периодическую ошибку по 1/m
++    tol_sigma: float = 3.0                   # окно приписывания = tol_sigma · σ сильных пиков ...
++    tol_min: float = 0.5                     # ... но не меньше ...
++    tol_max: float = 1.0                     # ... и не больше, ppm
++    hc_range: Tuple[float, float] = (0.3, 2.0)   # фильтр итоговых формул (включительно)
++    oc_max: float = 1.0                      # O/C < oc_max
++    o_min: int = 1                           # O >= o_min
++    fatty_acids: Tuple[int, int] = (12, 18)  # жирные кислоты-загрязнители CnH2nO2, n включительно
++    remove_blank: bool = True
++    remove_contaminants: bool = True
++    remove_polyether: bool = True
++    poor_sigma_ppm: float = 0.5              # σ сильных пиков выше — quality = 'poor'
++
++
++def _quality(report, sigma, tol, p: PipelineParams) -> str:
++    if report is None or (sigma is not None and np.isfinite(sigma) and sigma > p.poor_sigma_ppm):
++        return "poor"
++    return "reduced mass accuracy" if tol > p.tol_min else "good"
++
++
++def process_spectrum(path, params: Optional[PipelineParams] = None, blank_formulas: Optional[set] = None,
++                     reference: Optional[Tuple[np.ndarray, Callable]] = None, name: Optional[str] = None
++                     ) -> Tuple[pd.DataFrame, pd.DataFrame, Dict]:
++    """
++    Обработка одного профильного mzML.
++
++    Parameters
++    ----------
++    path: str | Path
++        Профильный mzML
++    params: PipelineParams
++        Optional. Параметры; None — по умолчанию
++    blank_formulas: set
++        Optional. Формулы бланка растворителя (process_blank) — помечаются in_blank
++    reference: (сырые m/z пиков, модель ошибки)
++        Optional. Калибровка по другой пробе + сдвиг (для бланка, где своих калибрантов нет)
++
++    Return
++    ------
++    (peaks, formulas, qc)
++    peaks — все пики S/N >= sn: mz (сырой центроид), mz_cal, calib_ppm, intensity, noise, SN, формула и элементы,
++            theo_mz, err_ppm, n_candidates, isotope (13C/34S), parent, S34_check, duplicate_formula, contaminant,
++            polyether_series, in_blank, passes_filters, final;
++    formulas — итоговые формулы (final) с formula_metrics и rel_intensity;
++    qc — калибровка, точность, окно, счётчики удалённого, quality, descriptors (sample_descriptors).
++    """
++    p = params or PipelineParams()
++    name = name or Path(path).stem
++    mz, I, n_scans = read_profile(path)
++    if looks_centroided(mz):
++        raise ValueError(f"{path}: спектр центроидный — нужен профильный mzML (msconvert без peakPicking)")
++    noise, ncen, nval = local_noise(mz, I, p.noise_window)
++    peaks = pick_peaks(mz, I, noise, sn=p.sn)
++    lib = formula_library(p.elements, p.sign)
++    cho = cho_subset(lib)
++    if reference is None:
++        model, report = calibrate_peaks(peaks, cho, calib_sn=p.calib_sn, max_shift_ppm=p.max_shift_ppm,
++                                        max_slope=p.max_slope, periodic=p.periodic)
++    else:
++        model, report = offset_calibration(peaks, reference[0], reference[1])
++    peaks["calib_ppm"] = model(peaks["mz"].to_numpy())
++    peaks["mz_cal"] = peaks["mz"] / (1 + peaks["calib_ppm"] * 1e-6)
++    sigma, n_sig = mass_accuracy(peaks, peaks["mz_cal"].to_numpy(), cho) if reference is None else (np.nan, 0)
++    tol = asg.adaptive_tolerance(sigma, p.tol_sigma, p.tol_min, p.tol_max)
++    A = asg.assign_nearest(peaks["mz_cal"].to_numpy(), lib, tol)
++    T = pd.concat([peaks.reset_index(drop=True), A], axis=1)
++    T = asg.label_isotopes(T)
++    T["duplicate_formula"] = asg.mark_duplicates(T)
++    cont = esi_negative_contaminants(p.fatty_acids)
++    T["contaminant"] = T["formula"].map(cont).fillna("") if p.remove_contaminants else ""
++    T["polyether_series"] = False
++    pool = T[T["assigned"] & ~T["duplicate_formula"]]
++    if p.remove_polyether and len(pool):
++        T.loc[pool.index, "polyether_series"] = polyether_series(pool)
++    T["in_blank"] = T["formula"].isin(blank_formulas) if (blank_formulas is not None and p.remove_blank) else False
++    C = T["C"].replace(0, np.nan)
++    hc, oc = T["H"] / C, T["O"] / C
++    T["passes_filters"] = (T["assigned"] & (hc >= p.hc_range[0]) & (hc <= p.hc_range[1]) & (oc < p.oc_max)
++                           & (T["O"] >= p.o_min)).fillna(False).astype(bool)
++    T["final"] = (T["passes_filters"] & ~T["duplicate_formula"] & (T["contaminant"] == "")
++                  & ~T["polyether_series"] & ~T["in_blank"])
++    T = T.rename(columns={"mz": "mz_raw"})
++    F = formula_metrics(T[T["final"]].copy())
++    F["rel_intensity"] = F["intensity"] / F["intensity"].sum() if len(F) else []
++    cols = ["formula", "C", "H", "O", "N", "S", "theo_mz", "mz_cal", "err_ppm", "n_candidates", "intensity", "rel_intensity",
++            "SN", "S34_check", "elemental_class", "H/C", "O/C", "DBE", "DBE-O", "DBE-OC", "AI", "AI_mod", "NOSC", "CRAM",
++            "class_laszakovits", "square"]
++    F = F[cols].reset_index(drop=True)
++    a = T[T["assigned"]]
++    vis = F if len(F) == 0 else T[T["final"]]
++    kids13 = set(T.loc[T["isotope"] == "13C", "parent"])
++    visible = vis[0.0107 * vis["C"] * vis["intensity"] >= 8 * vis["noise"]] if len(vis) else vis
++    qc = dict(sample=name, file=str(path), scans=n_scans, points=int(len(I)), peaks=int(len(T)),
++              noise_ratio_max_min=float(nval.max() / nval.min()),
++              calibration=report, sigma_strong_ppm=None if not np.isfinite(sigma) else float(sigma), n_strong=n_sig,
++              assign_tol_ppm=tol, assigned=int(T["assigned"].sum()), iso13C=int((T["isotope"] == "13C").sum()),
++              iso34S=int((T["isotope"] == "34S").sum()), duplicate=int(T["duplicate_formula"].sum()),
++              removed_filters=int((a["assigned"] & ~a["passes_filters"]).sum()),
++              removed_blank=int((a["passes_filters"] & a["in_blank"]).sum()),
++              removed_list=int((a["passes_filters"] & (a["contaminant"] != "")).sum()),
++              removed_polyether=int((a["passes_filters"] & a["polyether_series"]).sum()),
++              final=int(len(F)),
++              final_err_rms_ppm=float(np.sqrt(np.mean(F["err_ppm"] ** 2))) if len(F) else None,
++              final_13C_confirmed_pct=float(100 * np.mean([i in kids13 for i in visible.index])) if len(visible) else None,
++              quality=_quality(report, sigma if reference is None else np.nan, tol, p) if reference is None else "blank",
++              descriptors=sample_descriptors(F), params=asdict(p))
++    return T, F, qc
++
++
++def process_blank(blank_path, reference_path, params: Optional[PipelineParams] = None):
++    """
++    Бланк растворителя: калибровка по пробе того же дня (reference_path) + сдвиг по общим пикам,
++    затем то же приписывание. Return (peaks, set формул бланка, qc).
++    """
++    p = params or PipelineParams()
++    mz, I, _ = read_profile(reference_path)
++    noise, _, _ = local_noise(mz, I, p.noise_window)
++    rpk = pick_peaks(mz, I, noise, sn=p.sn)
++    rmodel, rrep = calibrate_peaks(rpk, cho_subset(formula_library(p.elements, p.sign)), calib_sn=p.calib_sn,
++                                   max_shift_ppm=p.max_shift_ppm, max_slope=p.max_slope, periodic=p.periodic)
++    bp = PipelineParams(**{**asdict(p), "remove_blank": False, "remove_contaminants": False, "remove_polyether": False})
++    T, _, qc = process_spectrum(blank_path, bp, reference=(rpk["mz"].to_numpy(), rmodel))
++    qc.update(reference_sample=str(reference_path), reference_calibration=rrep)
++    formulas = set(T.loc[T["assigned"] & ~T["duplicate_formula"], "formula"])
++    return T, formulas, qc
++
++
++def _group_of(name: str, groups) -> str:
++    if groups is None:
++        return ""
++    if isinstance(groups, dict):
++        for g, rx in groups.items():
++            if re.search(rx, name):
++                return g
++        return ""
++    return groups(name)
++
++
++def _resolve(path, raw_dir: Path, exe: str) -> Path:
++    path = Path(path)
++    if path.suffix.lower() == ".mzml":
++        return path
++    if path.suffix.lower() in RAW_SUFFIXES:
++        return convert_to_mzml(path, raw_dir, exe=exe)
++    cands = sorted(path.rglob("*.mzML")) if path.is_dir() else []
++    if cands:
++        return cands[0]
++    raise FileNotFoundError(path)
++
++
++def _job(args):
++    path, name, params, blank_set = args
++    return process_spectrum(path, params, blank_set, name=name)
++
++
++def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=None, blank_reference=None,
++              groups: Union[None, Dict[str, str], Callable[[str], str]] = None, exclude: Iterable[str] = (),
++              msconvert: str = "msconvert", jobs: int = 1, overwrite: bool = False) -> Dict[str, pd.DataFrame]:
++    """
++    Обработка серии и сводные таблицы.
++
++    Parameters
++    ----------
++    inputs: str | Path | list
++        Папка (ищутся .d/.raw и .mzML во всех подпапках; папки SN_* пропускаются) или список файлов
++    out_dir: str | Path
++        Папка результатов: peaks/, formulas/, qc/, mzml/ (конвертированные .d), all_formulas.csv,
++        summary_descriptors.csv, summary_qc.csv, blank_formulas.csv, statistics.csv
++    blank: путь
++        Optional. Бланк растворителя (файл прибора или mzML); его формулы удаляются из проб
++    blank_reference: путь | имя пробы
++        Optional. Проба для калибровки бланка; по умолчанию — первая проба из той же папки, что и бланк
++    groups: dict {группа: регулярное выражение по имени пробы} | callable
++        Optional. Группы для статистики (ровно две — для compare_groups)
++    exclude: имена проб, которые не обрабатываются
++    jobs: int
++        Optional. Число параллельных процессов
++
++    Return
++    ------
++    dict: descriptors, qc, statistics (если две группы)
++    """
++    p = params or PipelineParams()
++    out = Path(out_dir)
++    for d in ("peaks", "formulas", "qc", "mzml"):
++        (out / d).mkdir(parents=True, exist_ok=True)
++    paths = find_inputs(inputs) if not isinstance(inputs, (list, tuple)) else [Path(x) for x in inputs]
++    blank_path = Path(blank) if blank is not None else None
++    exclude = set(exclude)
++    names, items = {}, []
++    for x in paths:
++        if blank_path is not None and x.stem == blank_path.stem:
++            continue
++        stem = x.stem
++        if stem in exclude:
++            continue
++        nm = stem if stem not in names else f"{stem}__{x.parent.parent.name or x.parent.name}"
++        if stem in names:
++            warnings.warn(f"{stem}: несколько файлов, второй назван {nm}")
++        names[nm] = x
++    resolved = {nm: _resolve(x, out / "mzml", msconvert) for nm, x in names.items()}
++
++    blank_set = None
++    if blank_path is not None:
++        bmz = _resolve(blank_path, out / "mzml", msconvert)
++        if blank_reference is None:
++            same = [v for k, v in sorted(resolved.items()) if Path(names[k]).parent.parent == blank_path.parent.parent
++                    or Path(names[k]).parent == blank_path.parent]
++            blank_reference = same[0] if same else next(iter(sorted(resolved.values())))
++        elif blank_reference in resolved:
++            blank_reference = resolved[blank_reference]
++        bT, blank_set, bqc = process_blank(bmz, blank_reference, p)
++        bT.to_csv(out / "peaks" / "BLANK.csv", index=False)
++        pd.DataFrame({"formula": sorted(blank_set)}).to_csv(out / "blank_formulas.csv", index=False)
++        (out / "qc" / "BLANK.json").write_text(json.dumps(bqc, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
++
++    todo = [(path, nm, p, blank_set) for nm, path in sorted(resolved.items())
++            if overwrite or not (out / "qc" / f"{nm}.json").exists()]
++    if jobs > 1 and len(todo) > 1:
++        import multiprocessing as mp
++        from concurrent.futures import ProcessPoolExecutor
++        # spawn, а не fork: fork после загрузки numpy/pyopenms с потоками может зависнуть
++        with ProcessPoolExecutor(jobs, mp_context=mp.get_context("spawn")) as ex:
++            results = list(ex.map(_job, todo))
++    else:
++        results = [_job(t) for t in todo]
++    for (path, nm, _, _), (T, F, qc) in zip(todo, results):
++        T.insert(0, "sample", nm)
++        T.to_csv(out / "peaks" / f"{nm}.csv", index=False)
++        F.to_csv(out / "formulas" / f"{nm}.csv", index=False)
++        (out / "qc" / f"{nm}.json").write_text(json.dumps(qc, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
++    return summarize(out, groups, names=list(resolved))
++
++
++def summarize(out_dir, groups=None, names: Optional[Sequence[str]] = None) -> Dict[str, pd.DataFrame]:
++    """Сводные таблицы по qc/*.json и formulas/*.csv папки результатов (только пробы из names, если заданы)."""
++    out = Path(out_dir)
++    qcs = [json.loads(f.read_text(encoding="utf-8")) for f in sorted((out / "qc").glob("*.json")) if f.stem != "BLANK"]
++    if names is not None:
++        qcs = [q for q in qcs if q["sample"] in set(names)]
++    desc, qrows, longs = [], [], []
++    for q in qcs:
++        g = _group_of(q["sample"], groups)
++        d = {"sample": q["sample"], "group": g, "quality": q["quality"]}
++        d.update(q["descriptors"])
++        desc.append(d)
++        c = q.get("calibration") or {}
++        qrows.append({"sample": q["sample"], "group": g, "quality": q["quality"], "peaks": q["peaks"], "assigned": q["assigned"],
++                      "final_formulas": q["final"], "iso13C": q["iso13C"], "iso34S": q["iso34S"], "duplicate": q["duplicate"],
++                      "removed_filters": q["removed_filters"], "removed_blank": q["removed_blank"],
++                      "removed_list": q["removed_list"], "removed_polyether": q["removed_polyether"],
++                      "calib_n": c.get("n"), "calib_mz_min": c.get("mz_min"), "calib_mz_max": c.get("mz_max"),
++                      "calib_rms_ppm": c.get("rms"), "calib_periodic": bool(c.get("period")),
++                      "calib_corr_median_ppm": c.get("corr_median"), "sigma_strong_ppm": q.get("sigma_strong_ppm"),
++                      "assign_tol_ppm": q["assign_tol_ppm"], "final_err_rms_ppm": q.get("final_err_rms_ppm"),
++                      "final_13C_confirmed_pct": q.get("final_13C_confirmed_pct")})
++        F = pd.read_csv(out / "formulas" / f"{q['sample']}.csv")
++        F.insert(0, "group", g)
++        F.insert(0, "sample", q["sample"])
++        longs.append(F)
++    D, Q = pd.DataFrame(desc), pd.DataFrame(qrows)
++    D.to_csv(out / "summary_descriptors.csv", index=False, encoding="utf-8-sig")
++    Q.to_csv(out / "summary_qc.csv", index=False, encoding="utf-8-sig")
++    if longs:
++        pd.concat(longs).to_csv(out / "all_formulas.csv", index=False, encoding="utf-8-sig")
++    res = {"descriptors": D, "qc": Q}
++    gs = [g for g in pd.unique(D["group"]) if g] if len(D) else []
++    if len(gs) == 2:
++        cols = [c for c in D.select_dtypes("number").columns]
++        S = compare_groups(D[D["group"] != ""], "group", gs, cols)
++        S.to_csv(out / "statistics.csv", index=False, encoding="utf-8-sig")
++        good = D[(D["group"] != "") & (D["quality"] != "poor")]
++        if len(good) < len(D[D["group"] != ""]):
++            S2 = compare_groups(good, "group", gs, cols)
++            S2.to_csv(out / "statistics_without_poor.csv", index=False, encoding="utf-8-sig")
++            res["statistics_without_poor"] = S2
++        res["statistics"] = S
++    return res
+diff --git a/HumSpectra/mass_spectra/pipeline/statistics.py b/HumSpectra/mass_spectra/pipeline/statistics.py
+new file mode 100644
+index 0000000..3998b73
+--- /dev/null
++++ b/HumSpectra/mass_spectra/pipeline/statistics.py
+@@ -0,0 +1,68 @@
++"""
++Сравнение групп проб по дескрипторам: медианы, Манн–Уитни, δ Клиффа, поправка Бенджамини–Хохберга.
++"""
++from typing import Iterable, Optional, Sequence
++
++import numpy as np
++import pandas as pd
++from scipy.stats import mannwhitneyu
++
++
++def cliffs_delta(a: Sequence[float], b: Sequence[float]) -> float:
++    """δ Клиффа: P(a > b) − P(a < b), от −1 до 1."""
++    a, b = np.asarray(a, float), np.asarray(b, float)
++    a, b = a[np.isfinite(a)], b[np.isfinite(b)]
++    if len(a) == 0 or len(b) == 0:
++        return np.nan
++    diff = a[:, None] - b[None, :]
++    return float((np.sum(diff > 0) - np.sum(diff < 0)) / diff.size)
++
++
++def benjamini_hochberg(p: Sequence[float]) -> np.ndarray:
++    """q-значения Бенджамини–Хохберга (nan сохраняются)."""
++    p = np.asarray(p, float)
++    q = np.full(len(p), np.nan)
++    ok = np.isfinite(p)
++    pv = p[ok]
++    if len(pv):
++        o = np.argsort(pv)
++        r = pv[o] * len(pv) / np.arange(1, len(pv) + 1)
++        r = np.minimum.accumulate(r[::-1])[::-1]
++        out = np.empty(len(pv)); out[o] = np.clip(r, 0, 1)
++        q[ok] = out
++    return q
++
++
++def compare_groups(table: pd.DataFrame, group_col: str, groups: Optional[Sequence[str]] = None,
++                   columns: Optional[Iterable[str]] = None) -> pd.DataFrame:
++    """
++    Попарное сравнение двух групп по каждой числовой колонке.
++
++    Return
++    ------
++    pd.DataFrame: descriptor, n_<a>, n_<b>, median_<a>, median_<b>, iqr_<a>, iqr_<b>, U, p (двусторонний Манн–Уитни),
++    q (Бенджамини–Хохберг по всем строкам), cliffs_delta (> 0 — значения в группе a больше)
++    """
++    if groups is None:
++        groups = list(pd.unique(table[group_col]))
++    if len(groups) != 2:
++        raise ValueError("нужно ровно две группы")
++    ga, gb = groups
++    if columns is None:
++        columns = [c for c in table.select_dtypes("number").columns if c != group_col]
++    rows = []
++    for col in columns:
++        a = table.loc[table[group_col] == ga, col].dropna().to_numpy(float)
++        b = table.loc[table[group_col] == gb, col].dropna().to_numpy(float)
++        if len(a) < 2 or len(b) < 2 or (np.ptp(np.concatenate([a, b])) == 0):
++            U, p = np.nan, np.nan
++        else:
++            U, p = mannwhitneyu(a, b, alternative="two-sided")
++        rows.append({"descriptor": col, f"n_{ga}": len(a), f"n_{gb}": len(b),
++                     f"median_{ga}": np.median(a) if len(a) else np.nan, f"median_{gb}": np.median(b) if len(b) else np.nan,
++                     f"iqr_{ga}": np.subtract(*np.percentile(a, [75, 25])) if len(a) else np.nan,
++                     f"iqr_{gb}": np.subtract(*np.percentile(b, [75, 25])) if len(b) else np.nan,
++                     "U": U, "p": p, "cliffs_delta": cliffs_delta(a, b)})
++    out = pd.DataFrame(rows)
++    out["q"] = benjamini_hochberg(out["p"])
++    return out
+diff --git a/README.md b/README.md
+index 0fa50fe..442ce0e 100644
+--- a/README.md
++++ b/README.md
+@@ -10,3 +10,9 @@
+ 
+ # Обновление:
+ ## pip install git+https://github.com/Eickland/HumSpectra.git --upgrade
++
++
++# Масс-спектры FT-ICR: конвейер обработки
++## Подпакет `HumSpectra.mass_spectra.pipeline` — полная обработка от файлов прибора (.d) до дескрипторов и статистики: профильный mzML, порог пиков по локальному S/N, калибровка по внутренним калибрантам с ¹³C, приписывание по пикам, изотопологи, удаление бланка и загрязнений, дескрипторы, сравнение групп.
++## Запуск: `python scripts/ftms_pipeline.py <папка со спектрами> <папка результатов> --blank <бланк> --group A=REGEX --group B=REGEX`
++## Подробно: docs/ftms_pipeline.md. Тесты: `pytest tests`.
+diff --git a/docs/ftms_pipeline.md b/docs/ftms_pipeline.md
+new file mode 100644
+index 0000000..5e12d7a
+--- /dev/null
++++ b/docs/ftms_pipeline.md
+@@ -0,0 +1,86 @@
++# Конвейер обработки FT-ICR MS: от файла прибора до статистики
++
++Подпакет `HumSpectra.mass_spectra.pipeline`, скрипт `scripts/ftms_pipeline.py`, тесты `tests/test_ftms_pipeline.py`.
++Применён к серии Солзан/Байкал (ноябрь 2026, 63 пробы); параметры по умолчанию — те же.
++
++## Запуск
++
++```bash
++python scripts/ftms_pipeline.py <папка со спектрами> <папка результатов> \
++    --blank <бланк растворителя> --group Baikal=SLB --group "Solzan=SL\d" \
++    --exclude ADOM-SLB-BO-3_000001 ADOM-SLB-B3-2_000001 --jobs 2
++```
++
++Из Python:
++
++```python
++from HumSpectra.mass_spectra.pipeline import PipelineParams, run_batch, process_spectrum
++res = run_batch("monitoring", "final_spectra", PipelineParams(sn=6),
++                blank="monitoring/2026_01_28/MeOH_000001", groups={"Baikal": "SLB", "Solzan": r"SL\d"})
++peaks, formulas, qc = process_spectrum("sample.mzML")          # один спектр
++```
++
++Во входной папке ищутся файлы прибора (`.d`, `.raw`) и `.mzML` во всех подпапках; папки `SN_*` (результаты
++`apply_snr.py`) пропускаются. Файлы прибора конвертируются `msconvert` (`--msconvert` — путь к программе или обёртке
++Docker/Wine) в профильный mzML с фильтром `zeroSamples removeExtra`, без `peakPicking`.
++
++## Шаги
++
++| Шаг | Модуль | Что делается |
++| --- | --- | --- |
++| 1. Конвертация | `convert` | `.d` → профильный mzML (msconvert); центроидные mzML отклоняются |
++| 2. Шум | `noise` | медиана точек после 3σ-клиппинга в окнах 50 Да, интерполяция по m/z (шум растёт ~2× от m/z 200 к 1000) |
++| 3. Пики | `peaks` | локальные максимумы с вершиной ≥ 6 × локальный шум; центроид — парабола по log-интенсивностям трёх точек; верхнего среза нет |
++| 4. Калибровка | `peak_calibration` | Хаф по сильным пикам и формулам CHO (сдвиг ≤ 5 ppm, наклон ≤ 2 ppm/100 Да); калибранты с подтверждённым ¹³C; модель `calibration._fit_error_model` (LOWESS + периодика по 1/m, выбор по перекрёстной проверке); без экстраполяции |
++| 5. Формулы | `library`, `assignment` | `brutto_gen` с правилами, C 4–50, H 4–100, O 0–25, N 0–1, S 0–1; ближайшая формула; окно 3σ точности спектра, 0,5–1,0 ppm; одна формула — один пик |
++| 6. Изотопы | `assignment.label_isotopes` | пики ¹³C (+1,00336 Да) и ³⁴S (+1,99580 Да) с правдоподобной интенсивностью — изотопологи без своих формул; `S34_check` для формул с S |
++| 7. Загрязнения | `contaminants`, `run` | формулы бланка растворителя; список ESI(−): жирные кислоты C12–C18, LAS, алкил(этокси)сульфаты, алкилсульфонаты, докузат, ПЭГ, ППГ; полиэфирные ряды C2H4O/C3H6O (DBE ≤ 2, H/C ≥ 1,7) |
++| 8. Фильтры | `run` | итог: 0,3 ≤ H/C ≤ 2,0, O/C < 1, O ≥ 1 |
++| 9. Дескрипторы | `descriptors` | классы CHO/CHON/CHOS/CHONS, CRAM, классы Ласаковича, квадраты D01–D20 (`get_squares_vk`, `standard`), средние без весов и взвешенные: H/C, O/C, DBE, DBE−O, AI, AI_mod, NOSC, масса |
++| 10. Статистика | `statistics` | две группы: медианы, IQR, Манн–Уитни, δ Клиффа, q Бенджамини–Хохберга; отдельно без проб `quality = poor` |
++
++Бланк калибруется по пробе того же дня (поправка пробы + сдвиг по общим пикам): своих калибрантов CHO в нём мало,
++и самостоятельная калибровка находит ложную прямую.
++
++## Результаты
++
++| Файл | Содержимое |
++| --- | --- |
++| `formulas/<проба>.csv` | итоговые формулы: формула, элементы, theo_mz, mz_cal, err_ppm, n_candidates, intensity, rel_intensity, SN, S34_check, дескрипторы формулы |
++| `peaks/<проба>.csv` | все пики: сырой и откалиброванный центроид, поправка, шум, S/N, формула, изотоп, пометки (duplicate_formula, contaminant, polyether_series, in_blank, passes_filters, final) |
++| `qc/<проба>.json` | калибровка (n, диапазон, RMS, период), σ сильных пиков, окно, счётчики удалённого, quality, дескрипторы, параметры |
++| `summary_descriptors.csv`, `summary_qc.csv`, `all_formulas.csv` | сводки по пробам |
++| `blank_formulas.csv` | формулы бланка |
++| `statistics.csv`, `statistics_without_poor.csv` | сравнение групп |
++
++`quality`: `good` — окно ±0,5 ppm; `reduced mass accuracy` — окно шире (σ сильных пиков > 0,17 ppm);
++`poor` — σ > 0,5 ppm или калибровка не удалась (такие пробы лучше исключить или переснять).
++
++## Почему так
++
++- **Порог по S/N, а не по перцентилю.** Перцентиль задаёт долю точек над порогом, а не уровень над шумом: один и тот же
++  99,5-й перцентиль в разных пробах соответствовал S/N от 5 до 14. `scripts/percentile_vs_snr.py` пересчитывает
++  перцентиль в S/N, `scripts/apply_snr.py` применяет единый S/N к mzML.
++- **Локальный шум.** Шум растёт с m/z; глобальный порог на высоких массах оставляет шум (S/N около 2,7 при m/z 800), и шумовые
++  пики получают формулы CHONS — при m/z 700–900 окна ±0,5 ppm покрывают 18–46 % шкалы масс.
++- **Без верхнего среза.** 99,99-й перцентиль срезал вершины 150–330 самых сильных пиков; формулы приписывались центральным
++  точкам, и сильнейшие компоненты пропадали.
++- **Пики, а не точки профиля.** При приписывании точек ошибка точки отражает её положение на пике, а не точность прибора.
++- **Калибранты с ¹³C и без экстраполяции.** `assign_error` при исходном сдвиге > 3 ppm находил ложный гребень (в серии
++  2026_03_19 — ошибка около 1,3 ppm), а кубический сплайн за краями калибрантов давал поправки до 30 ppm.
++- **Окно по точности спектра.** В спектрах с CHOS неразрешённые дублеты (C3 против SH4, 3,4 мДа) сдвигают центроиды;
++  фиксированное окно ±0,5 ppm теряет в таких спектрах до половины настоящих формул.
++
++## Описание для статьи (шаблон)
++
++Raw spectra were converted to profile mzML with msconvert (ProteoWizard 3.0.21229). Noise was estimated as the median
++intensity of profile data points after iterative 3σ clipping in 50-Da windows and interpolated along m/z. Peaks were local
++maxima with apex intensity ≥ 6 × local noise; centroids were obtained by parabolic interpolation of log intensities of the
++three apex points. Each spectrum was internally recalibrated with CHO formulae assigned to peaks with S/N ≥ 10 and confirmed
++by a ¹³C isotopologue of plausible intensity; the m/z-dependent error was modelled by robust LOWESS with, where it reduced
++the cross-validated error, a periodic term in 1/m, and was not extrapolated beyond the calibrant range. Each peak
++was assigned the nearest formula (C4–50H4–100O0–25N0–1S0–1, [M−H]⁻; 0.25 < H/C < 2.2, O/C < 1, DBE − O ≤ 10, nitrogen rule)
++within ±3σ of the spectrum's mass error (0.5–1.0 ppm; ±0.5 ppm for [n] of [N] spectra); ¹³C and ³⁴S isotopologue peaks
++were excluded. Formulae detected in a methanol–water (1:1) solvent blank, common ESI(−) contaminants (C12–C18 fatty acids,
++alkylbenzenesulfonates, alkyl (ethoxy)sulfates, docusate, PEG/PPG) and polyether-like homologous series were removed, and
++formulae with 0.3 ≤ H/C ≤ 2.0, O/C < 1 and O ≥ 1 were retained. The RMS mass error of retained formulae was [x] ppm (median).
+diff --git a/scripts/apply_snr.py b/scripts/apply_snr.py
+new file mode 100644
+index 0000000..40b20d9
+--- /dev/null
++++ b/scripts/apply_snr.py
+@@ -0,0 +1,218 @@
++#!/usr/bin/env python3
++"""
++Единый порог S/N для профильных mzML-спектров.
++
++Для каждого .mzML в папке и во всех её подпапках:
++  1. оценивает уровень шума по всем MS1-точкам файла (тот же метод, что в
++     percentile_vs_snr.py: «пустые» области дефекта масс, а если их нет —
++     все ненулевые точки с σ-клиппингом);
++  2. ставит порог интенсивности  I_порог = S/N × медиана_шума;
++  3. записывает копию файла, в которой у MS1-спектров оставлены только точки
++     с I >= I_порог (спектры других уровней MS не меняются). Порог, шум и S/N
++     записываются в метаданные каждого спектра (userParam в mzML).
++Исходные файлы не изменяются; структура подпапок в выходной папке сохраняется.
++
++Запуск (в WSL, рядом с percentile_vs_snr.py):
++    python3 apply_snr.py ПАПКА_С_MZML --sn 5
++    python3 apply_snr.py ПАПКА --sn 5 --out /путь/к/выходу --masslist
++
++Дальше в HumSpectra отфильтрованные файлы читаются без повторного перцентиля:
++    mraw.extract_mass_list(path, low_percentile=0)          # порог уже применён
++(при low_percentile=0 нижний порог равен минимуму, т.е. остаются все точки).
++
++Если хочется не создавать новые файлы, в summary.csv есть столбец
++equivalent_percentile — перцентиль, который на ИСХОДНОМ файле даёт тот же
++порог: extract_mass_list(исходный_путь, low_percentile=<это значение>).
++
++Нужны numpy и pyopenms (как в HumSpectra).
++"""
++import argparse
++import csv
++import sys
++from pathlib import Path
++
++import numpy as np
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++from percentile_vs_snr import robust_noise, gap_mask, looks_centroided, count_maxima  # noqa: E402
++
++try:
++    from pyopenms import MSExperiment, MzMLFile  # type: ignore
++except ImportError:
++    sys.exit("Нужен pyopenms (pip install pyopenms)")
++
++SKIP_DIRS = {"percentile_vs_snr"}
++
++
++def find_mzml(root, out_dir):
++    out_dir = out_dir.resolve()
++    for p in sorted(root.rglob("*")):
++        if p.suffix.lower() != ".mzml" or not p.is_file():
++            continue
++        rp = p.resolve()
++        if out_dir == rp.parent or out_dir in rp.parents:
++            continue                      # не обрабатываем собственные результаты
++        parts = p.relative_to(root).parts[:-1]
++        if SKIP_DIRS & set(parts) or any(x.startswith("SN_") for x in parts):
++            continue                      # результаты других запусков (SN_5, SN_10 …) — не исходные данные
++        yield p
++
++
++def estimate_noise(all_mz, all_I, a):
++    med_g, sig_g, _ = robust_noise(all_I)
++    gm = gap_mask(all_mz, a.hc_max, a.oc_min, a.hc_min, a.oc_max, a.margin, a.min_gap)
++    med_gap, sig_gap, n_gap = robust_noise(all_I[gm]) if gm.sum() >= 50 else (np.nan, np.nan, 0)
++    gap_ok = np.isfinite(med_gap) and med_gap > 0
++    if a.noise == "gap" and not gap_ok:
++        return None
++    if a.noise == "global" or not gap_ok:
++        return "global", med_g, sig_g, med_g, med_gap
++    return "gap", med_gap, sig_gap, med_g, med_gap
++
++
++def process(path, rel, a, out_root):
++    out_path = out_root / rel
++    if out_path.exists() and not a.overwrite:
++        return dict(file=str(rel), status=f"уже есть {out_path} — пропущен (--overwrite)")
++    exp = MSExperiment()
++    MzMLFile().load(str(path), exp)
++    spectra = exp.getSpectra()          # копии; изменённые вернём через setSpectra
++    ms1 = [s for s in spectra if s.getMSLevel() == 1]
++    if not ms1:
++        return dict(file=str(rel), status="нет MS1-спектров — пропущен")
++
++    peaks = [tuple(np.asarray(x, float) for x in s.get_peaks()) for s in ms1]
++    all_mz = np.concatenate([m for m, _ in peaks])
++    all_I = np.concatenate([i for _, i in peaks])
++    centroid = looks_centroided(peaks)
++    row = dict(file=str(rel), type="centroid" if centroid else "profile",
++               scans=len(ms1), points_before=len(all_I),
++               peaks_before=count_maxima(None, [i for _, i in peaks], 0) if not centroid else len(all_I))
++    if centroid and not a.allow_centroid:
++        row["status"] = "центроидный — пропущен (шумовой фон срезан, S/N не оценить; --allow-centroid)"
++        return row
++
++    est = estimate_noise(all_mz, all_I, a)
++    if est is None:
++        row["status"] = "нет пустых зон дефекта масс для оценки шума (--noise auto/global) — пропущен"
++        return row
++    src, noise, sigma, med_g, med_gap = est
++    if not (noise > 0):
++        row["status"] = "не удалось оценить шум — пропущен"
++        return row
++
++    thr = a.sn * noise
++    hi = np.percentile(all_I, a.high) if a.high else np.inf
++
++    kept_I, kept_mz = [], []
++    for s, (mz, I) in zip(ms1, peaks):
++        mask = (I >= thr) & (I < hi)
++        s.set_peaks((mz[mask], I[mask]))
++        s.setMetaValue("noise_level", float(noise))
++        s.setMetaValue("noise_estimate", src)
++        s.setMetaValue("SN_threshold", float(a.sn))
++        s.setMetaValue("intensity_threshold", float(thr))
++        if np.isfinite(hi):
++            s.setMetaValue("intensity_upper_cut", float(hi))
++        kept_mz.append(mz[mask])
++        kept_I.append(I[mask])
++
++    exp.setSpectra(spectra)
++    out_path.parent.mkdir(parents=True, exist_ok=True)
++    f = MzMLFile()
++    opts = f.getOptions()
++    opts.setCompression(True)
++    f.setOptions(opts)
++    f.store(str(out_path), exp)
++
++    if a.masslist:
++        ml = out_path.with_suffix(".masslist.csv")
++        np.savetxt(ml, np.column_stack([np.concatenate(kept_mz), np.concatenate(kept_I)]),
++                   delimiter=",", header="mass,intensity", comments="", fmt="%.7f,%.6g")
++
++    peaks_after = (count_maxima(None, kept_I, thr) if not centroid
++                   else int(sum(len(i) for i in kept_I)))
++    row.update(
++        noise_source=src, noise_level=f"{noise:.4g}", noise_sigma=f"{sigma:.4g}",
++        noise_global=f"{med_g:.4g}", noise_gap=f"{med_gap:.4g}" if np.isfinite(med_gap) else "",
++        SN=a.sn, intensity_threshold=f"{thr:.4g}",
++        # перцентиль, при котором np.percentile (как в HumSpectra) даёт ровно
++        # наименьшую точку >= порога: ранг k = число точек ниже порога
++        equivalent_percentile=repr(100 * int(np.count_nonzero(all_I < thr)) / (len(all_I) - 1)),
++        SN_sigma=f"{(thr - noise) / sigma:.2f}" if sigma > 0 else "",
++        upper_cut=f"{hi:.4g}" if np.isfinite(hi) else "",
++        points_after=int(sum(len(i) for i in kept_I)), peaks_after=peaks_after,
++        output=str(out_path), status="ok",
++    )
++    return row
++
++
++def main():
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument("folder", type=Path, help="папка с .mzML (поиск во всех подпапках)")
++    ap.add_argument("--sn", type=float, default=5.0, help="порог S/N = I / медиана шума (по умолчанию 5)")
++    ap.add_argument("--noise", choices=["auto", "gap", "global"], default="auto",
++                    help="оценка шума: auto — gap, а если нет пустых зон, то global")
++    ap.add_argument("--high", type=float, default=0,
++                    help="верхний перцентиль для отсечки сильных точек (0 — не отсекать)")
++    ap.add_argument("--out", type=Path, help="выходная папка (по умолчанию ПАПКА/SN_<значение>)")
++    ap.add_argument("--masslist", action="store_true", help="дополнительно сохранить mass,intensity в CSV")
++    ap.add_argument("--allow-centroid", action="store_true", help="обрабатывать и центроидные файлы")
++    ap.add_argument("--overwrite", action="store_true", help="перезаписывать существующие результаты")
++    ap.add_argument("--hc-max", type=float, default=2.2)
++    ap.add_argument("--oc-min", type=float, default=0.0)
++    ap.add_argument("--hc-min", type=float, default=0.2)
++    ap.add_argument("--oc-max", type=float, default=1.2)
++    ap.add_argument("--margin", type=float, default=0.03)
++    ap.add_argument("--min-gap", type=float, default=0.15)
++    a = ap.parse_args()
++
++    root = a.folder.resolve()
++    out_root = (a.out or root / f"SN_{a.sn:g}").resolve()
++    files = list(find_mzml(root, out_root))
++    if not files:
++        sys.exit(f"В {root} (и подпапках) нет .mzML")
++    print(f"Найдено файлов: {len(files)}; S/N >= {a.sn:g}; результат: {out_root}\n")
++
++    rows = []
++    for p in files:
++        rel = p.relative_to(root)
++        print(f"→ {rel}", flush=True)
++        try:
++            r = process(p, rel, a, out_root)
++        except Exception as e:                       # один битый файл не останавливает пакет
++            r = dict(file=str(rel), status=f"ошибка: {e}")
++        rows.append(r)
++        if r.get("status") == "ok":
++            print(f"   шум {r['noise_level']} ({r['noise_source']}), порог {r['intensity_threshold']}"
++                  f" ≈ {float(r['equivalent_percentile']):.3f}-й перцентиль; пиков {r['peaks_before']} → {r['peaks_after']}")
++        else:
++            print(f"   {r['status']}")
++
++    out_root.mkdir(parents=True, exist_ok=True)
++    summary = out_root / "summary.csv"
++    merged = {}
++    if summary.exists():                       # строки прошлых запусков сохраняются
++        with open(summary, newline="", encoding="utf-8-sig") as f:
++            merged = {r["file"]: r for r in csv.DictReader(f)}
++    for r in rows:
++        if r.get("status", "").startswith("уже есть") and r["file"] in merged:
++            continue
++        merged[r["file"]] = r
++    all_rows = [merged[k] for k in sorted(merged)]
++    keys = list(dict.fromkeys(k for r in all_rows for k in r))
++    with open(summary, "w", newline="", encoding="utf-8-sig") as f:
++        w = csv.DictWriter(f, fieldnames=keys, restval="")
++        w.writeheader()
++        w.writerows(all_rows)
++
++    ok = [r for r in rows if r.get("status") == "ok"]
++    print(f"\nОбработано {len(ok)} из {len(rows)}. Сводка: {summary}")
++    if ok:
++        eq = [float(r["equivalent_percentile"]) for r in ok]
++        print(f"S/N {a.sn:g} соответствует перцентилям {min(eq):.3f}–{max(eq):.3f}")
++        print("В HumSpectra: mraw.extract_mass_list(путь_к_новому_файлу, low_percentile=0)")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/ftms_pipeline.py b/scripts/ftms_pipeline.py
+new file mode 100644
+index 0000000..952ea7d
+--- /dev/null
++++ b/scripts/ftms_pipeline.py
+@@ -0,0 +1,62 @@
++#!/usr/bin/env python3
++"""
++Полная обработка серии FT-ICR MS: .d/.raw/.mzML → пики → калибровка → формулы → загрязнения → дескрипторы → статистика.
++
++Примеры
++-------
++# папка с mzML (или .d — тогда нужен msconvert), бланк, две группы, исключения
++python scripts/ftms_pipeline.py D:/lab/MassSpectraNew/Converted_Data/monitoring D:/lab/final_spectra \\
++    --blank D:/lab/MassSpectraNew/Converted_Data/monitoring/2026_01_28/MeOH_000001 \\
++    --group Baikal=SLB --group "Solzan=SL\\d" --exclude ADOM-SLB-BO-3_000001 ADOM-SLB-B3-2_000001 --jobs 2
++
++# только конвертация и обработка .d через msconvert в Docker/Wine
++python scripts/ftms_pipeline.py /data/raw /data/out --msconvert ~/bin/msconvert
++
++Результат: peaks/, formulas/, qc/, all_formulas.csv, summary_descriptors.csv, summary_qc.csv, blank_formulas.csv,
++statistics.csv (две группы), statistics_without_poor.csv. Параметры по умолчанию — PipelineParams.
++"""
++import argparse
++import sys
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++from HumSpectra.mass_spectra.pipeline import PipelineParams, run_batch  # noqa: E402
++
++
++def main():
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument("inputs", help="папка со спектрами (.d/.raw/.mzML, поиск во всех подпапках) или файл")
++    ap.add_argument("out", help="папка результатов")
++    ap.add_argument("--blank", help="бланк растворителя (файл/папка .d или mzML)")
++    ap.add_argument("--blank-reference", help="проба для калибровки бланка (имя или путь); по умолчанию — из той же папки")
++    ap.add_argument("--group", action="append", default=[], metavar="ИМЯ=REGEX",
++                    help="группа проб по регулярному выражению в имени; первое совпадение выигрывает")
++    ap.add_argument("--exclude", nargs="*", default=[], help="имена проб, которые не обрабатываются")
++    ap.add_argument("--msconvert", default="msconvert", help="путь к msconvert (или обёртке)")
++    ap.add_argument("--sn", type=float, default=6.0, help="порог пиков по локальному S/N (по умолчанию 6)")
++    ap.add_argument("--tol-min", type=float, default=0.5); ap.add_argument("--tol-max", type=float, default=1.0)
++    ap.add_argument("--fatty-acids", type=int, nargs=2, default=(12, 18), metavar=("MIN", "MAX"),
++                    help="жирные кислоты-загрязнители CnH2nO2, n включительно")
++    ap.add_argument("--no-blank", action="store_true", help="не удалять формулы бланка")
++    ap.add_argument("--no-contaminants", action="store_true"); ap.add_argument("--no-polyether", action="store_true")
++    ap.add_argument("--no-periodic", action="store_true", help="не искать периодическую ошибку по 1/m")
++    ap.add_argument("--jobs", type=int, default=1); ap.add_argument("--overwrite", action="store_true")
++    a = ap.parse_args()
++
++    groups = dict(g.split("=", 1) for g in a.group) or None
++    p = PipelineParams(sn=a.sn, tol_min=a.tol_min, tol_max=a.tol_max, fatty_acids=tuple(a.fatty_acids),
++                       remove_blank=not a.no_blank, remove_contaminants=not a.no_contaminants,
++                       remove_polyether=not a.no_polyether, periodic=not a.no_periodic)
++    inputs = a.inputs if Path(a.inputs).is_dir() else [a.inputs]
++    res = run_batch(inputs, a.out, p, blank=a.blank, blank_reference=a.blank_reference, groups=groups,
++                    exclude=a.exclude, msconvert=a.msconvert, jobs=a.jobs, overwrite=a.overwrite)
++    Q = res["qc"]
++    print(f"Проб: {len(Q)}; качество: {Q['quality'].value_counts().to_dict() if len(Q) else {}}")
++    if "statistics" in res:
++        S = res["statistics"].sort_values("p")
++        print(S.head(15).to_string(index=False))
++    print(f"Результаты: {a.out}")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/percentile_vs_snr.py b/scripts/percentile_vs_snr.py
+new file mode 100644
+index 0000000..9c71d62
+--- /dev/null
++++ b/scripts/percentile_vs_snr.py
+@@ -0,0 +1,329 @@
++#!/usr/bin/env python3
++"""
++Соотнесение порога по перцентилю (как в HumSpectra) с отношением сигнал/шум.
++
++Как HumSpectra считает перцентиль (raw_data_process.extract_mass_list и
++прежняя extract_mass_list_percentile):
++    * берутся ВСЕ точки ВСЕХ MS1-спектров файла (профиль — это точки, а не пики),
++      включая нулевые;
++    * нижний порог  lo = np.percentile(все_интенсивности, low_percentile),
++      верхний порог hi = np.percentile(..., high_percentile);
++    * в список масс уходят точки с lo <= I < hi.
++  Новая версия extract_mass_list к центроидным файлам перцентиль не применяет
++  (берёт все пики), старая — применяла к пикам. Для центроидных файлов S/N
++  этим скриптом оценивается ненадёжно (шумовой фон уже срезан) — они помечаются.
++
++Что делает скрипт для каждого .mzML в папке:
++  1. Считает порог по перцентилю ровно так же, как HumSpectra.
++  2. Оценивает уровень шума двумя независимыми способами:
++     • global — по всем ненулевым точкам с итеративным σ-клиппингом
++       (точки сигнала отбрасываются, остаётся шумовой фон);
++     • gap — по «пустым» областям дефекта масс: при каждой номинальной массе M
++       выбираются точки, дробная часть m/z которых лежит вне диапазона,
++       возможного для однозарядных ионов CHONS природного ОВ.
++       Работает при m/z ниже ~500–600, выше окно закрывается.
++  3. Пересчитывает порог в S/N:
++       SN_med   = I_порог / медиана_шума          (кратность над уровнем шума)
++       SN_sigma = (I_порог − медиана_шума) / σ_шума, σ = 1.4826·MAD
++     и показывает, как меняется S/N по диапазону m/z (шум по участкам).
++  4. Обратная задача: какой перцентиль соответствует S/N = 3, 4, 5, 6, 10
++     и сколько пиков (локальных максимумов профиля) остаётся.
++
++Запуск:
++    python3 percentile_vs_snr.py ПАПКА_С_MZML
++    python3 percentile_vs_snr.py ПАПКА --low 99 99.3 99.5 99.7 --high 99.99 --sn 3 5 10
++
++Результат: таблицы в консоли и в ПАПКА/percentile_vs_snr/ :
++    percentile_to_snr.csv — перцентиль → порог → S/N (по файлам)
++    snr_to_percentile.csv — S/N → порог → перцентиль, число пиков
++    noise.csv             — оценки шума по файлам и по участкам m/z
++Нужны numpy; pyopenms используется, если установлен (как в HumSpectra),
++иначе mzML читается встроенным парсером.
++"""
++import argparse
++import base64
++import csv
++import sys
++import zlib
++import xml.etree.ElementTree as ET
++from pathlib import Path
++
++import numpy as np
++
++# ------------------------------------------------------------------ чтение mzML
++
++def _local(tag):
++    return tag.rsplit("}", 1)[-1]
++
++
++def _read_mzml_builtin(path, ms_level):
++    out = []
++    for _, el in ET.iterparse(str(path), events=("end",)):
++        if _local(el.tag) != "spectrum":
++            continue
++        level = None
++        for cv in el:
++            if _local(cv.tag) == "cvParam" and cv.get("accession") == "MS:1000511":
++                level = int(cv.get("value"))
++        if level == ms_level:
++            mz = it = None
++            for bda in el.iter():
++                if _local(bda.tag) != "binaryDataArray":
++                    continue
++                acc = {c.get("accession") for c in bda if _local(c.tag) == "cvParam"}
++                if acc & {"MS:1002312", "MS:1002313", "MS:1002314"}:
++                    sys.exit(f"{path.name}: numpress не поддерживается встроенным парсером — установите pyopenms")
++                raw = base64.b64decode(next(c for c in bda if _local(c.tag) == "binary").text or "")
++                if "MS:1000574" in acc:
++                    raw = zlib.decompress(raw)
++                arr = np.frombuffer(raw, dtype="<f8" if "MS:1000523" in acc else "<f4").astype(float)
++                if "MS:1000514" in acc:
++                    mz = arr
++                elif "MS:1000515" in acc:
++                    it = arr
++            if mz is not None and it is not None:
++                out.append((mz, it))
++        el.clear()
++    return out
++
++
++def read_spectra(path, ms_level=1):
++    try:
++        from pyopenms import MSExperiment, MzMLFile  # type: ignore
++    except ImportError:
++        return _read_mzml_builtin(path, ms_level)
++    exp = MSExperiment()
++    MzMLFile().load(str(path), exp)
++    return [tuple(np.asarray(a, float) for a in s.get_peaks())
++            for s in exp if s.getMSLevel() == ms_level]
++
++
++def looks_centroided(peaks, max_rel_step=2e-6):
++    """Та же эвристика, что в HumSpectra (_looks_centroided)."""
++    steps = [np.median(np.diff(mz) / mz[:-1]) for mz, _ in peaks if len(mz) > 10]
++    return bool(steps) and float(np.median(steps)) > max_rel_step
++
++# ------------------------------------------------------------------ шум
++
++def robust_noise(I, n_sigma=3.0, iters=20):
++    """Медиана и σ (1.4826·MAD) шумового фона с итеративным σ-клиппингом."""
++    x = I[I > 0]
++    if len(x) < 50:
++        return np.nan, np.nan, 0
++    for _ in range(iters):
++        med = np.median(x)
++        sig = 1.4826 * np.median(np.abs(x - med))
++        if sig <= 0:
++            break
++        keep = x <= med + n_sigma * sig
++        if keep.all():
++            break
++        x = x[keep]
++    med = float(np.median(x))
++    return med, float(1.4826 * np.median(np.abs(x - med))), len(x)
++
++
++def gap_mask(mz, hc_max, oc_min, hc_min, oc_max, margin, min_width):
++    """
++    Точки в «пустых» областях дефекта масс для однозарядных ионов CHO(NS).
++    Дефект массы формулы растёт примерно пропорционально массе: d ≈ m·k,
++    где k зависит от H/C и O/C. Для массы m допустимый дефект
++    [m·k_lo − margin, m·k_hi + margin]; k_hi — самые насыщенные ионы
++    (H/C = hc_max, O/C = oc_min), k_lo — самые окисленные (H/C = hc_min,
++    O/C = oc_max). Всё, что вне этого интервала (по модулю 1 Да), — пустая зона.
++    """
++    dH, dO = 1.007825 - 1, 15.994915 - 16
++
++    def k(hc, oc):
++        return (hc * dH + oc * dO) / (12 + hc * 1.007825 + oc * 15.994915)
++
++    d_lo = mz * k(hc_min, oc_max) - margin
++    d_hi = mz * k(hc_max, oc_min) + margin
++    allowed = d_hi - d_lo
++    pos = np.mod(mz - d_lo, 1.0)          # положение внутри «окна» номинальной массы
++    return (pos > allowed) & (1.0 - allowed >= min_width)
++
++
++def count_maxima(mz_list, I_list, thr_lo, thr_hi=np.inf):
++    """Число локальных максимумов профиля с thr_lo <= I < thr_hi."""
++    n = 0
++    for I in I_list:
++        if len(I) < 3:
++            continue
++        mid = I[1:-1]
++        is_max = (mid >= I[:-2]) & (mid > I[2:])
++        n += int(np.count_nonzero(is_max & (mid >= thr_lo) & (mid < thr_hi)))
++    return n
++
++
++# ------------------------------------------------------------------ основной расчёт
++
++def analyse(path, a):
++    spectra = read_spectra(path)
++    if not spectra:
++        return None
++    mzs = [s[0] for s in spectra]
++    Is = [s[1] for s in spectra]
++    all_mz = np.concatenate(mzs)
++    all_I = np.concatenate(Is)
++    centroid = looks_centroided(spectra)
++
++    med_g, sig_g, n_g = robust_noise(all_I)
++    gm = gap_mask(all_mz, a.hc_max, a.oc_min, a.hc_min, a.oc_max, a.margin, a.min_gap)
++    med_gap, sig_gap, n_gap = robust_noise(all_I[gm]) if gm.sum() >= 50 else (np.nan, np.nan, 0)
++
++    # шум по участкам m/z (σ-клиппинг внутри каждого участка)
++    edges = np.arange(np.floor(all_mz.min() / a.bin) * a.bin, all_mz.max() + a.bin, a.bin)
++    bins = []
++    for lo_e, hi_e in zip(edges[:-1], edges[1:]):
++        sel = (all_mz >= lo_e) & (all_mz < hi_e)
++        if sel.sum() < 200:
++            continue
++        m, s, _ = robust_noise(all_I[sel])
++        if np.isfinite(m) and m > 0:
++            bins.append((lo_e, hi_e, m, s))
++
++    base = dict(file=path.name, scans=len(spectra), points=len(all_I),
++                zero_points_pct=round(100 * np.mean(all_I == 0), 2),
++                type="centroid" if centroid else "profile")
++    noise_rows = [dict(base, region="global (σ-клиппинг)", mz_from=f"{all_mz.min():.1f}",
++                       mz_to=f"{all_mz.max():.1f}", noise_median=f"{med_g:.4g}",
++                       noise_sigma=f"{sig_g:.4g}", n_points=n_g),
++                  dict(base, region="gap (пустые дефекты масс)", mz_from="", mz_to="",
++                       noise_median=f"{med_gap:.4g}", noise_sigma=f"{sig_gap:.4g}", n_points=n_gap)]
++    for lo_e, hi_e, m, s in bins:
++        noise_rows.append(dict(base, region="участок", mz_from=f"{lo_e:g}", mz_to=f"{hi_e:g}",
++                               noise_median=f"{m:.4g}", noise_sigma=f"{s:.4g}", n_points=""))
++
++    # основной уровень шума для пересчёта: gap, если он есть, иначе global
++    noise = med_gap if np.isfinite(med_gap) and med_gap > 0 else med_g
++    sigma = sig_gap if np.isfinite(med_gap) and med_gap > 0 else sig_g
++    noise_src = "gap" if noise is med_gap else "global"
++    hi_thr = np.percentile(all_I, a.high) if a.high else np.inf
++    bin_med = np.array([b[2] for b in bins]) if bins else np.array([np.nan])
++
++    p_rows = []
++    for p in a.low:
++        thr = float(np.percentile(all_I, p))          # ровно как в HumSpectra
++        kept = int(np.count_nonzero((all_I >= thr) & (all_I < hi_thr)))
++        p_rows.append(dict(
++            file=path.name, type=base["type"], low_percentile=p, threshold=f"{thr:.4g}",
++            SN_med=f"{thr / noise:.2f}" if noise > 0 else "",
++            SN_sigma=f"{(thr - noise) / sigma:.2f}" if sigma > 0 else "",
++            SN_med_global=f"{thr / med_g:.2f}" if med_g > 0 else "",
++            SN_med_gap=f"{thr / med_gap:.2f}" if np.isfinite(med_gap) and med_gap > 0 else "",
++            SN_med_by_mz=f"{np.nanmin(thr / bin_med):.2f}–{np.nanmax(thr / bin_med):.2f}",
++            noise_source=noise_src, points_kept=kept,
++            peaks_kept=count_maxima(mzs, Is, thr, hi_thr),
++        ))
++
++    s_rows = []
++    for sn in a.sn:
++        thr = sn * noise
++        s_rows.append(dict(
++            file=path.name, type=base["type"], SN_med=sn, threshold=f"{thr:.4g}",
++            equivalent_percentile=f"{100 * np.mean(all_I < thr):.3f}",
++            peaks_kept=count_maxima(mzs, Is, thr, hi_thr),
++            noise_source=noise_src,
++        ))
++
++    high_info = None
++    if a.high:
++        high_info = dict(file=path.name, high_percentile=a.high, threshold=f"{hi_thr:.4g}",
++                         SN_med=f"{hi_thr / noise:.1f}" if noise > 0 else "",
++                         peaks_cut_above=count_maxima(mzs, Is, hi_thr))
++    return noise_rows, p_rows, s_rows, high_info
++
++
++def write_csv(path, rows):
++    if not rows:
++        return
++    keys = list(dict.fromkeys(k for r in rows for k in r))
++    with open(path, "w", newline="", encoding="utf-8-sig") as f:
++        w = csv.DictWriter(f, fieldnames=keys)
++        w.writeheader()
++        w.writerows(rows)
++
++
++def print_table(rows, cols, head):
++    table = [head] + [[str(r.get(c, "")) for c in cols] for r in rows]
++    widths = [max(len(t[i]) for t in table) for i in range(len(head))]
++    for t in table:
++        print("  ".join(c.rjust(w) for c, w in zip(t, widths)))
++
++
++def main():
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument("folder", type=Path, help="папка с .mzML (ищется и во вложенных папках)")
++    ap.add_argument("--low", type=float, nargs="+", default=[99.0, 99.3, 99.5, 99.7, 99.8, 99.9],
++                    help="нижние перцентили, как low_percentile в HumSpectra")
++    ap.add_argument("--high", type=float, default=99.99,
++                    help="верхний перцентиль (0 — не использовать)")
++    ap.add_argument("--sn", type=float, nargs="+", default=[3, 4, 5, 6, 10],
++                    help="целевые S/N для обратного пересчёта")
++    ap.add_argument("--bin", type=float, default=100, help="ширина участка m/z для локального шума")
++    ap.add_argument("--hc-max", type=float, default=2.2, help="H/C самых насыщенных ионов (граница gap)")
++    ap.add_argument("--oc-min", type=float, default=0.0)
++    ap.add_argument("--hc-min", type=float, default=0.2)
++    ap.add_argument("--oc-max", type=float, default=1.2)
++    ap.add_argument("--margin", type=float, default=0.03, help="запас к границам дефекта масс, Да")
++    ap.add_argument("--min-gap", type=float, default=0.15, help="минимальная ширина пустой зоны, Да")
++    a = ap.parse_args()
++
++    files = sorted(p for p in a.folder.rglob("*") if p.suffix.lower() == ".mzml")
++    if not files:
++        sys.exit(f"В {a.folder} нет .mzML")
++    out_dir = a.folder / "percentile_vs_snr"
++    out_dir.mkdir(exist_ok=True)
++
++    noise_all, p_all, s_all, high_all = [], [], [], []
++    for f in files:
++        print(f"→ {f.name}", flush=True)
++        res = analyse(f, a)
++        if res is None:
++            print("   нет MS1-спектров, пропущен")
++            continue
++        n, p, s, h = res
++        noise_all += n
++        p_all += p
++        s_all += s
++        if h:
++            high_all.append(h)
++        g, gp = n[0], n[1]
++        print(f"   {g['type']}, сканов {g['scans']}, точек {g['points']}, нулевых {g['zero_points_pct']}%;"
++              f" шум: global {g['noise_median']} (σ {g['noise_sigma']}), gap {gp['noise_median']}")
++        if g["type"] == "centroid":
++            print("   ⚠ центроидный файл: шумовой фон срезан при центроидировании, S/N занижен/ненадёжен")
++
++    write_csv(out_dir / "percentile_to_snr.csv", p_all)
++    write_csv(out_dir / "snr_to_percentile.csv", s_all)
++    write_csv(out_dir / "noise.csv", noise_all)
++    if high_all:
++        write_csv(out_dir / "high_percentile.csv", high_all)
++
++    print("\nПерцентиль → S/N  (SN_med = порог / медиана шума; SN_σ = (порог − медиана)/σ)")
++    print_table(p_all, ["file", "low_percentile", "threshold", "SN_med", "SN_sigma", "SN_med_global",
++                        "SN_med_gap", "SN_med_by_mz", "peaks_kept"],
++                ["файл", "перц.", "порог", "S/N", "S/N σ", "S/N global", "S/N gap",
++                 "S/N по m/z", "пиков"])
++
++    print("\nS/N → эквивалентный перцентиль")
++    print_table(s_all, ["file", "SN_med", "threshold", "equivalent_percentile", "peaks_kept"],
++                ["файл", "S/N", "порог", "перцентиль", "пиков"])
++
++    if high_all:
++        print(f"\nВерхний перцентиль {a.high}: что он отрезает")
++        print_table(high_all, ["file", "threshold", "SN_med", "peaks_cut_above"],
++                    ["файл", "порог", "S/N", "пиков выше"])
++
++    # сводка разброса между файлами
++    for p in a.low:
++        vals = [float(r["SN_med"]) for r in p_all if r["low_percentile"] == p and r["SN_med"]]
++        if len(vals) > 1:
++            print(f"\n{p}-й перцентиль: S/N от {min(vals):.1f} до {max(vals):.1f} "
++                  f"(медиана {np.median(vals):.1f}) по {len(vals)} файлам", end="")
++    print(f"\n\nТаблицы: {out_dir}")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/setup.py b/setup.py
+index 4e81c22..6eb8e24 100644
+--- a/setup.py
++++ b/setup.py
+@@ -5,7 +5,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
+ 
+ setuptools.setup(
+     name="HumSpectra",
+-    version="0.7.33",
++    version="0.8.0",
+     author="Kirill",
+     author_email="mnbv21228@mail.ru",
+     description="Обработка спектров уф и флуоресценции",
+diff --git a/tests/conftest.py b/tests/conftest.py
+new file mode 100644
+index 0000000..75e1a6f
+--- /dev/null
++++ b/tests/conftest.py
+@@ -0,0 +1,6 @@
++import sys
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT))
++sys.path.insert(0, str(Path(__file__).resolve().parent))
+diff --git a/tests/synthetic_ftms.py b/tests/synthetic_ftms.py
+new file mode 100644
+index 0000000..952e528
+--- /dev/null
++++ b/tests/synthetic_ftms.py
+@@ -0,0 +1,49 @@
++"""Синтетический профильный FT-ICR спектр с известными формулами, шумом и ошибкой калибровки (для тестов pipeline)."""
++import numpy as np
++import pandas as pd
++
++from HumSpectra.mass_spectra.pipeline.library import C13_DELTA, formula_library
++
++
++def true_error_ppm(m, a=1.5, b=0.3):
++    return a + b * (np.asarray(m, float) - 400) / 100
++
++
++def make_spectrum(seed=0, n_formulas=900, mz_range=(200, 700), resolution=450_000, noise_200=1000.0,
++                  noise_growth=2.0, err=(1.5, 0.3), formulas=None, step_rel=1.1e-6):
++    rng = np.random.default_rng(seed)
++    lib = formula_library()
++    lib = lib[(lib.mz > mz_range[0] + 5) & (lib.mz < mz_range[1] - 10) & (lib.O >= 2) & (lib.N == 0)]
++    lib = lib[(lib.H / lib.C).between(0.8, 1.7) & (lib.O / lib.C).between(0.2, 0.7)]
++    if formulas is None:
++        # формулы, далеко отстоящие друг от друга (> 10 ppm), чтобы пики не сливались
++        cand = lib.sample(frac=1, random_state=seed).sort_values("mz")
++        keep, last = [], -1.0
++        for i, m in zip(cand.index, cand.mz):
++            if m - last > m * 15e-6:
++                keep.append(i); last = m
++        F = cand.loc[keep].sample(min(n_formulas, len(keep)), random_state=seed).reset_index(drop=True)
++    else:
++        F = formulas.reset_index(drop=True)
++    mz = mz_range[0] * np.exp(np.arange(0, np.log(mz_range[1] / mz_range[0]), step_rel))
++    med = noise_200 * (1 + (noise_growth - 1) * (mz - mz_range[0]) / (mz_range[1] - mz_range[0]))
++    I = rng.rayleigh(med / 1.1774)
++    F["SN_true"] = np.exp(rng.uniform(np.log(12), np.log(600), len(F)))
++    a, b = err
++    rows = []
++    for _, f in F.iterrows():
++        for mm, amp, iso in ((f.mz, 1.0, ""), (f.mz + C13_DELTA, 0.0107 * f.C, "13C")):
++            meas = mm * (1 + true_error_ppm(mm, a, b) * 1e-6)
++            local = np.interp(meas, mz, med)
++            height = f.SN_true * amp * local
++            w = meas / resolution / 2.355
++            sl = slice(np.searchsorted(mz, meas - 6 * w), np.searchsorted(mz, meas + 6 * w))
++            I[sl] += height * np.exp(-0.5 * ((mz[sl] - meas) / w) ** 2)
++            rows.append(dict(theo=mm, meas=meas, iso=iso, C=f.C, H=f.H, O=f.O, N=f.N, S=f.S, height=height, sn=height / local))
++    return mz, I, F, pd.DataFrame(rows)
++
++
++def write_mzml(path, mz, I):
++    from pyopenms import MSExperiment, MSSpectrum, MzMLFile
++    s = MSSpectrum(); s.setMSLevel(1); s.set_peaks((mz, I))
++    e = MSExperiment(); e.addSpectrum(s); MzMLFile().store(str(path), e)
+diff --git a/tests/test_ftms_pipeline.py b/tests/test_ftms_pipeline.py
+new file mode 100644
+index 0000000..443777b
+--- /dev/null
++++ b/tests/test_ftms_pipeline.py
+@@ -0,0 +1,155 @@
++import numpy as np
++import pandas as pd
++import pytest
++
++from HumSpectra.mass_spectra.pipeline import (PipelineParams, assign_nearest, calibrate_peaks, cho_subset, cliffs_delta,
++                                              compare_groups, esi_negative_contaminants, formula_library, formula_metrics,
++                                              label_isotopes, local_noise, mark_duplicates, mass_accuracy, pick_peaks,
++                                              polyether_series, process_spectrum, run_batch, sn_to_percentile)
++from HumSpectra.mass_spectra.pipeline.library import nearest
++from synthetic_ftms import make_spectrum, true_error_ppm, write_mzml
++
++
++@pytest.fixture(scope="module")
++def spectrum():
++    return make_spectrum(seed=1)
++
++
++@pytest.fixture(scope="module")
++def picked(spectrum):
++    mz, I, F, truth = spectrum
++    noise, cen, val = local_noise(mz, I)
++    return pick_peaks(mz, I, noise, sn=6), noise, cen, val
++
++
++def test_local_noise_follows_growth(spectrum, picked):
++    mz, I, F, truth = spectrum
++    _, noise, cen, val = picked
++    assert val[-1] / val[0] == pytest.approx(2.0 * (1 - 0) * 0.95, rel=0.15)   # шум растёт ~вдвое
++    true_med = 1000 * (1 + (cen - 200) / 500)
++    assert np.median(np.abs(val / true_med - 1)) < 0.05
++
++
++def test_pick_peaks_finds_injected_peaks(spectrum, picked):
++    mz, I, F, truth = spectrum
++    pk = picked[0]
++    t = truth[truth.sn >= 8]
++    j, e = nearest(np.sort(pk.mz.to_numpy()), t.meas.to_numpy())
++    assert np.mean(np.abs(e) < 0.3) > 0.97
++    assert np.median(np.abs(e[np.abs(e) < 0.3])) < 0.03          # центроид точнее 0.03 ppm
++
++
++def test_no_upper_cut(spectrum, picked):
++    pk = picked[0]
++    assert pk.intensity.max() >= 0.9 * spectrum[3].height.max()
++
++
++def test_calibration_recovers_error(spectrum, picked):
++    pk = picked[0]
++    cho = cho_subset(formula_library())
++    model, rep = calibrate_peaks(pk, cho)
++    assert rep is not None and rep["n"] > 100
++    for m in (250, 400, 600):
++        assert model(np.array([m]))[0] == pytest.approx(true_error_ppm(m), abs=0.1)
++
++
++def test_assignment_and_isotopes(spectrum, picked):
++    mz, I, F, truth = spectrum
++    pk = picked[0].copy()
++    lib = formula_library()
++    model, _ = calibrate_peaks(pk, cho_subset(lib))
++    pk["mz_cal"] = pk.mz / (1 + model(pk.mz.to_numpy()) * 1e-6)
++    sigma, n = mass_accuracy(pk, pk.mz_cal.to_numpy(), cho_subset(lib))
++    assert sigma < 0.1
++    A = assign_nearest(pk.mz_cal.to_numpy(), lib, 0.5)
++    T = label_isotopes(pd.concat([pk.reset_index(drop=True), A], axis=1))
++    mono = truth[(truth.iso == "") & (truth.sn >= 10)]
++    j, e = nearest(np.sort(T.mz.to_numpy()), mono.meas.to_numpy())
++    o = np.argsort(T.mz.to_numpy())
++    got = T.iloc[o[j]]
++    same = (got.C.to_numpy() == mono.C.to_numpy()) & (got.H.to_numpy() == mono.H.to_numpy()) & (got.O.to_numpy() == mono.O.to_numpy())
++    assert same.mean() > 0.95
++    iso = truth[(truth.iso == "13C") & (truth.sn >= 10)]
++    j, e = nearest(np.sort(T.mz.to_numpy()), iso.meas.to_numpy())
++    assert (T.iloc[o[j]].isotope == "13C").mean() > 0.9
++    assert not T.loc[T.isotope != "", "assigned"].any()
++    assert not mark_duplicates(T[T.assigned].assign(intensity=T.intensity)).any()
++
++
++def test_formula_metrics_match_mass_descriptors():
++    md = pytest.importorskip("HumSpectra.mass_spectra.mass_descriptors.mass_descriptors")
++    lib = formula_library().sample(400, random_state=3)
++    F = lib.assign(intensity=1.0, assign=True).reset_index(drop=True)
++    ours = formula_metrics(F)
++    ref = md.nosc(md.dbe_oc(md.dbe_o(md.cram(md.mol_class(F.copy())))))
++    assert np.allclose(ours["NOSC"], ref["NOSC"])
++    assert np.allclose(ours["DBE-O"], ref["DBE-O"])
++    assert (ours["CRAM"].to_numpy() == ref["CRAM"].astype(bool).to_numpy()).all()
++    assert (ours["class_laszakovits"].to_numpy() == ref["class"].to_numpy()).all()
++    ai = md.ai(F.copy())["AI"].to_numpy()
++    pos = (ai >= 0) & ((F.C - F.O - F.N - F.S) > 0).to_numpy()   # при CAI <= 0 AI = 0 по Koch & Dittmar (md.ai даёт отношение)
++    assert np.allclose(ours["AI"].to_numpy()[pos], ai[pos])
++
++
++def test_squares_standard_numbering():
++    F = pd.DataFrame(dict(C=[18, 10, 10], H=[36, 16, 16], O=[2, 6, 9], N=0, S=0))
++    sq = formula_metrics(F)["square"].tolist()
++    assert sq == ["D05", "D14", "D19"]          # жирная кислота C18:0 → D05
++
++
++def test_contaminants_and_polyether():
++    c = esi_negative_contaminants()
++    assert c["C16H32O2"] == "fatty acid" and c["C18H30O3S1"] == "LAS" and "C22H44O2" not in c
++    F = pd.DataFrame(dict(C=[6, 8, 10, 12, 15], H=[14, 18, 22, 26, 22], O=[4, 5, 6, 7, 6], N=0, S=0))
++    pe = polyether_series(F)
++    assert pe[:4].all() and not pe[4]
++
++
++def test_statistics():
++    a, b = [1, 2, 3, 4, 5], [3, 4, 5, 6, 7, 8]
++    assert cliffs_delta([5, 6], [1, 2]) == 1.0
++    D = pd.DataFrame(dict(group=["a"] * 5 + ["b"] * 6, x=a + b))
++    S = compare_groups(D, "group", ["a", "b"], ["x"])
++    from scipy.stats import mannwhitneyu
++    assert S.p.iloc[0] == pytest.approx(mannwhitneyu(a, b).pvalue)
++
++
++def test_sn_to_percentile():
++    I = np.arange(1, 1001, dtype=float)
++    p = sn_to_percentile(I, 9.0, 100.0)
++    assert np.percentile(I, p) == pytest.approx(900.0)
++
++
++def test_run_batch_end_to_end(tmp_path):
++    pytest.importorskip("pyopenms")
++    mz, I, F, truth = make_spectrum(seed=5, n_formulas=600)
++    d = tmp_path / "data" / "day1"
++    (d / "S1").mkdir(parents=True); (d / "MeOH").mkdir()
++    write_mzml(d / "S1" / "S1.mzML", mz, I)
++    # бланк: шум + 40 формул пробы
++    mzb, Ib, _, _ = make_spectrum(seed=6, formulas=F.head(40), noise_200=1000.0)
++    write_mzml(d / "MeOH" / "MeOH.mzML", mzb, Ib)
++    res = run_batch(tmp_path / "data", tmp_path / "out", blank=d / "MeOH", groups={"g": "S"})
++    out = tmp_path / "out"
++    for f in ("summary_descriptors.csv", "summary_qc.csv", "all_formulas.csv", "blank_formulas.csv", "formulas/S1.csv", "peaks/S1.csv"):
++        assert (out / f).exists(), f
++    P = pd.read_csv(out / "peaks" / "S1.csv")
++    blank_hits = P[P.in_blank]
++    assert len(blank_hits) >= 30                       # формулы бланка помечены
++    assert not P.loc[P.in_blank, "final"].any()
++    Q = res["qc"].iloc[0]
++    assert Q.quality == "good" and Q.assign_tol_ppm == 0.5
++
++
++def test_convert_helpers(tmp_path):
++    from HumSpectra.mass_spectra.pipeline import find_inputs, msconvert_args
++    a = msconvert_args("x.d", "out")
++    assert "--mzML" in a and "zeroSamples removeExtra 1-" in a and not any("peakPicking" in s for s in a)
++    (tmp_path / "day1" / "A.d" / "inner").mkdir(parents=True)
++    (tmp_path / "day1" / "A.d" / "inner" / "analysis.baf").write_text("x")
++    (tmp_path / "day1" / "B").mkdir()
++    (tmp_path / "day1" / "B" / "B.mzML").write_text("x")
++    (tmp_path / "SN_5" / "B").mkdir(parents=True)
++    (tmp_path / "SN_5" / "B" / "B.mzML").write_text("x")
++    found = sorted(p.name for p in find_inputs(tmp_path))
++    assert found == ["A.d", "B.mzML"]
+-- 
+2.43.0
+
