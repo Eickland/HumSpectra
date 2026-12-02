@@ -1,0 +1,286 @@
+{
+ "sample": "low_signal",
+ "file": "low_signal.mzML",
+ "scans": 1,
+ "points": 868647,
+ "peaks": 53,
+ "noise_ratio_max_min": 1.4234904737366065,
+ "calibration": null,
+ "sigma_strong_ppm": null,
+ "n_strong": 0,
+ "assign_tol_ppm": 0.5,
+ "assigned": 13,
+ "iso13C": 0,
+ "iso34S": 0,
+ "duplicate": 0,
+ "removed_filters": 0,
+ "removed_blank": 0,
+ "removed_list": 0,
+ "removed_polyether": 0,
+ "final": 13,
+ "final_err_rms_ppm": 0.3714426467159855,
+ "final_13C_confirmed_pct": null,
+ "quality": "poor",
+ "descriptors": {
+  "n_formulas": 13,
+  "CHO": 1.0,
+  "CHON": 0.0,
+  "CHOS": 0.0,
+  "CHONS": 0.0,
+  "CRAM": 0.38461538461538464,
+  "lasz_lignin": 0.3076923076923077,
+  "lasz_tannin": 0.23076923076923078,
+  "lasz_peptide": 0.3076923076923077,
+  "lasz_lipid": 0.0,
+  "lasz_carbohydrate": 0.0,
+  "lasz_aminosugar": 0.0,
+  "lasz_undefinded": 0.15384615384615385,
+  "D01": 0.0,
+  "D02": 0.0,
+  "D03": 0.0,
+  "D04": 0.07692307692307693,
+  "D05": 0.0,
+  "D06": 0.0,
+  "D07": 0.3076923076923077,
+  "D08": 0.38461538461538464,
+  "D09": 0.07692307692307693,
+  "D10": 0.0,
+  "D11": 0.0,
+  "D12": 0.0,
+  "D13": 0.07692307692307693,
+  "D14": 0.07692307692307693,
+  "D15": 0.0,
+  "D16": 0.0,
+  "D17": 0.0,
+  "D18": 0.0,
+  "D19": 0.0,
+  "D20": 0.0,
+  "mean_mz": 334.5153674261538,
+  "wmean_mz": 342.6319759250669,
+  "mean_C": 18.153846153846153,
+  "wmean_C": 18.704205691953184,
+  "mean_H": 21.53846153846154,
+  "wmean_H": 22.517356831849302,
+  "mean_O": 6.0,
+  "wmean_O": 6.032869127005062,
+  "mean_N": 0.0,
+  "wmean_N": 0.0,
+  "mean_S": 0.0,
+  "wmean_S": 0.0,
+  "mean_H/C": 1.1785242181244855,
+  "wmean_H/C": 1.1902120024268006,
+  "mean_O/C": 0.3448634797478208,
+  "wmean_O/C": 0.3370938951430454,
+  "mean_DBE": 8.384615384615385,
+  "wmean_DBE": 8.445527276028534,
+  "mean_DBE-O": 2.3846153846153846,
+  "wmean_DBE-O": 2.4126581490234713,
+  "mean_DBE-OC": 0.12336661291407246,
+  "wmean_DBE-OC": 0.12396249916946087,
+  "mean_AI": 0.2391531386768348,
+  "wmean_AI": 0.23357868051040157,
+  "mean_AI_mod": 0.350878672163886,
+  "wmean_AI_mod": 0.3454272205017147,
+  "mean_NOSC": -0.48879725862884366,
+  "wmean_NOSC": -0.5160242121407097
+ },
+ "params": {
+  "sn": 6.0,
+  "noise_window": 50.0,
+  "sign": "-",
+  "elements": {
+   "C": [
+    4,
+    51
+   ],
+   "H": [
+    4,
+    101
+   ],
+   "O": [
+    0,
+    26
+   ],
+   "N": [
+    0,
+    2
+   ],
+   "S": [
+    0,
+    2
+   ]
+  },
+  "calib_sn": 10.0,
+  "max_shift_ppm": 5.0,
+  "max_slope": 2.0,
+  "periodic": true,
+  "tol_sigma": 3.0,
+  "tol_min": 0.5,
+  "tol_max": 1.0,
+  "hc_range": [
+   0.3,
+   2.0
+  ],
+  "oc_max": 1.0,
+  "o_min": 1,
+  "fatty_acids": [
+   12,
+   18
+  ],
+  "remove_blank": true,
+  "remove_contaminants": true,
+  "remove_polyether": true,
+  "poor_sigma_ppm": 0.5
+ },
+ "contract": {
+  "version": "1",
+  "peaks": [
+   "sample",
+   "mz_raw",
+   "mz_cal",
+   "calib_ppm",
+   "intensity",
+   "noise",
+   "SN",
+   "apex",
+   "C",
+   "H",
+   "O",
+   "N",
+   "S",
+   "theo_mz",
+   "err_ppm",
+   "assigned",
+   "n_candidates",
+   "formula",
+   "isotope",
+   "parent",
+   "S34_check",
+   "duplicate_formula",
+   "contaminant",
+   "polyether_series",
+   "in_blank",
+   "passes_filters",
+   "final"
+  ],
+  "formulas": [
+   "formula",
+   "C",
+   "H",
+   "O",
+   "N",
+   "S",
+   "theo_mz",
+   "mz_cal",
+   "err_ppm",
+   "n_candidates",
+   "intensity",
+   "rel_intensity",
+   "SN",
+   "S34_check",
+   "elemental_class",
+   "H/C",
+   "O/C",
+   "DBE",
+   "DBE-O",
+   "DBE-OC",
+   "AI",
+   "AI_mod",
+   "NOSC",
+   "CRAM",
+   "class_laszakovits",
+   "square"
+  ],
+  "qc_required": [
+   "sample",
+   "file",
+   "scans",
+   "points",
+   "peaks",
+   "assigned",
+   "final",
+   "quality",
+   "assign_tol_ppm",
+   "params",
+   "descriptors"
+  ],
+  "qc_quality": [
+   "blank",
+   "good",
+   "poor",
+   "reduced mass accuracy"
+  ]
+ },
+ "provenance": {
+  "run_id": "d76a1d8c3edd4fd3bb225fa76a60d4f0",
+  "config_hash": "55d6a662303f7430f88290ae52659abbf8ff788545b7eea9dee2da7bc95efa28",
+  "contract_version": "1",
+  "steps": [
+   {
+    "stage": "convert",
+    "algorithm": "msconvert_profile",
+    "step_id": null
+   },
+   {
+    "stage": "read",
+    "algorithm": "mzml_profile",
+    "step_id": null
+   },
+   {
+    "stage": "noise",
+    "algorithm": "local_robust",
+    "step_id": null
+   },
+   {
+    "stage": "peaks",
+    "algorithm": "local_max_parabola",
+    "step_id": null
+   },
+   {
+    "stage": "library",
+    "algorithm": "brutto_rules",
+    "step_id": null
+   },
+   {
+    "stage": "calibrate",
+    "algorithm": "hough_lowess",
+    "step_id": null
+   },
+   {
+    "stage": "assign",
+    "algorithm": "nearest",
+    "step_id": null
+   },
+   {
+    "stage": "isotopes",
+    "algorithm": "delta_mass",
+    "step_id": null
+   },
+   {
+    "stage": "cleanup",
+    "algorithm": "contaminants",
+    "step_id": null
+   },
+   {
+    "stage": "cleanup",
+    "algorithm": "polyether",
+    "step_id": null
+   },
+   {
+    "stage": "cleanup",
+    "algorithm": "blank",
+    "step_id": null
+   },
+   {
+    "stage": "cleanup",
+    "algorithm": "filters",
+    "step_id": null
+   },
+   {
+    "stage": "descriptors",
+    "algorithm": "formula_metrics",
+    "step_id": null
+   }
+  ]
+ }
+}

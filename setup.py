@@ -17,10 +17,16 @@ setuptools.setup(
         "Programming Language :: Python :: 3"
     ],
     python_requires='>=3.11',  
+    entry_points={
+        "console_scripts": [
+            "humspectra-ms=HumSpectra.mass_spectra.pipeline.cli:main",
+        ],
+    },
     install_requires=[
         "numpy>=1.2.0",
         "scipy",
         "pandas",
+        "pydantic>=2.0",
         "matplotlib",
         "seaborn",
         "transliterate",

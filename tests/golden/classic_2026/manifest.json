@@ -1,0 +1,150 @@
+{
+ "golden_version": "1",
+ "contract_version": "1",
+ "created": "2026-11-25T19:02:12",
+ "env": {
+  "python": "3.12.0",
+  "numpy": "2.1.3",
+  "pandas": "2.2.3",
+  "pyopenms": "3.4.0",
+  "humspectra": "0.8.1"
+ },
+ "pipeline_params": {
+  "sn": 6.0,
+  "noise_window": 50.0,
+  "sign": "-",
+  "elements": {
+   "C": [
+    4,
+    51
+   ],
+   "H": [
+    4,
+    101
+   ],
+   "O": [
+    0,
+    26
+   ],
+   "N": [
+    0,
+    2
+   ],
+   "S": [
+    0,
+    2
+   ]
+  },
+  "calib_sn": 10.0,
+  "max_shift_ppm": 5.0,
+  "max_slope": 2.0,
+  "periodic": true,
+  "tol_sigma": 3.0,
+  "tol_min": 0.5,
+  "tol_max": 1.0,
+  "hc_range": [
+   0.3,
+   2.0
+  ],
+  "oc_max": 1.0,
+  "o_min": 1,
+  "fatty_acids": [
+   12,
+   18
+  ],
+  "remove_blank": true,
+  "remove_contaminants": true,
+  "remove_polyether": true,
+  "poor_sigma_ppm": 0.5
+ },
+ "cases": [
+  {
+   "scenario": "cho_easy",
+   "seed": 11,
+   "input_sha256": "4fbc4fddc2b52366b5c6a0c8917beb6e94095aa31f995bd59c4fc69d6c308fc3",
+   "outputs": [
+    {
+     "path": "cho_easy/peaks.csv",
+     "sha256": "19589bc984b4dd4c495b2f17e68fff9a81c4ed2c7e1c9992f2ff787c4c49a111",
+     "rows": 494
+    },
+    {
+     "path": "cho_easy/formulas.csv",
+     "sha256": "4104b70c3c6c45976e0f066705be41967d1f954889310661bbfb44a56dbcb2db",
+     "rows": 250
+    },
+    {
+     "path": "cho_easy/qc.json",
+     "sha256": "507e8ba65850e1181b8b85e372170331b3abd5162e946fe40a7f55f22ae45a22",
+     "rows": null
+    }
+   ]
+  },
+  {
+   "scenario": "dom_like",
+   "seed": 23,
+   "input_sha256": "02d99414851d239205fe11d951a35686013786af2f0b209ccb1229fbe3563234",
+   "outputs": [
+    {
+     "path": "dom_like/peaks.csv",
+     "sha256": "b9f783fb7203a2731d96a3fe67fe772abe5fea248eafd91c1456ab1664defb67",
+     "rows": 1051
+    },
+    {
+     "path": "dom_like/formulas.csv",
+     "sha256": "931d334d6db5c0d4872c4618bcc834678cf62d4c9ed694448c66b1d8596cc6f3",
+     "rows": 213
+    },
+    {
+     "path": "dom_like/qc.json",
+     "sha256": "cd0ea0479c519185e33d80d2d23b323bf38a81ac8d17a92c4cf57e21c7e71297",
+     "rows": null
+    }
+   ]
+  },
+  {
+   "scenario": "low_signal",
+   "seed": 37,
+   "input_sha256": "0682879cf0f3ee109cd4dc3f84ae90b7d84a33cad93053e50741192fd85790d9",
+   "outputs": [
+    {
+     "path": "low_signal/peaks.csv",
+     "sha256": "e90a2791f21e28a6b1c2ba44d80f812038bb6f770c3fc442577104d12fb61e45",
+     "rows": 53
+    },
+    {
+     "path": "low_signal/formulas.csv",
+     "sha256": "8127b3ff102aabee2e152d9380c5596f493207efb17c82d7968a9d6b66aaf256",
+     "rows": 13
+    },
+    {
+     "path": "low_signal/qc.json",
+     "sha256": "e2e7edece69aa5cb39662fe195834fbc61153b6d76ad2c9bf1db66b82f1c9d08",
+     "rows": null
+    }
+   ]
+  },
+  {
+   "scenario": "big_offset",
+   "seed": 41,
+   "input_sha256": "71094be99364eadff8a896ff833cc018839891904e7a1abebc42b84008df644a",
+   "outputs": [
+    {
+     "path": "big_offset/peaks.csv",
+     "sha256": "0154e184ff4eae7e0a5feb3f2f1b9aaa03ac9eb819f64dcc26ea3a2ee1191b98",
+     "rows": 492
+    },
+    {
+     "path": "big_offset/formulas.csv",
+     "sha256": "914a3471dc1bf7601aabda93e61a3751e400e30ddafefc2bdcccad5ce38cc600",
+     "rows": 250
+    },
+    {
+     "path": "big_offset/qc.json",
+     "sha256": "ad55ac25b0ef913a67c8c48ec8e224d52b763f3b5ddacf7acf2b856e632f6349",
+     "rows": null
+    }
+   ]
+  }
+ ]
+}

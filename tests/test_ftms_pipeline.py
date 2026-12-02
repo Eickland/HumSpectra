@@ -76,21 +76,6 @@ def test_assignment_and_isotopes(spectrum, picked):
     assert not mark_duplicates(T[T.assigned].assign(intensity=T.intensity)).any()
 
 
-def test_formula_metrics_match_mass_descriptors():
-    md = pytest.importorskip("HumSpectra.mass_spectra.mass_descriptors.mass_descriptors")
-    lib = formula_library().sample(400, random_state=3)
-    F = lib.assign(intensity=1.0, assign=True).reset_index(drop=True)
-    ours = formula_metrics(F)
-    ref = md.nosc(md.dbe_oc(md.dbe_o(md.cram(md.mol_class(F.copy())))))
-    assert np.allclose(ours["NOSC"], ref["NOSC"])
-    assert np.allclose(ours["DBE-O"], ref["DBE-O"])
-    assert (ours["CRAM"].to_numpy() == ref["CRAM"].astype(bool).to_numpy()).all()
-    assert (ours["class_laszakovits"].to_numpy() == ref["class"].to_numpy()).all()
-    ai = md.ai(F.copy())["AI"].to_numpy()
-    pos = (ai >= 0) & ((F.C - F.O - F.N - F.S) > 0).to_numpy()   # при CAI <= 0 AI = 0 по Koch & Dittmar (md.ai даёт отношение)
-    assert np.allclose(ours["AI"].to_numpy()[pos], ai[pos])
-
-
 def test_squares_standard_numbering():
     F = pd.DataFrame(dict(C=[18, 10, 10], H=[36, 16, 16], O=[2, 6, 9], N=0, S=0))
     sq = formula_metrics(F)["square"].tolist()

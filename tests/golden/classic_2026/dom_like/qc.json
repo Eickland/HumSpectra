@@ -1,0 +1,306 @@
+{
+ "sample": "dom_like",
+ "file": "dom_like.mzML",
+ "scans": 1,
+ "points": 1052230,
+ "peaks": 1051,
+ "noise_ratio_max_min": 2.07544521971783,
+ "calibration": {
+  "n": 55,
+  "mz_min": 335.07555982023814,
+  "mz_max": 689.1350928665353,
+  "rms": 0.24563361836394748,
+  "mad": 0.2921503694960441,
+  "coarse_a": -3.875,
+  "coarse_b": 1.1000000000000028,
+  "coarse_votes": 48,
+  "trend_frac": 0.5,
+  "period": null,
+  "cv": {
+   "0.25/-": 0.4208,
+   "0.25/P": 0.5939,
+   "0.5/-": 0.3709,
+   "0.5/P": 0.544
+  },
+  "corr_at_min": -5.382510893513129,
+  "corr_at_max": -0.881649956715203,
+  "corr_median": -2.380628785849219
+ },
+ "sigma_strong_ppm": 0.9764507580605384,
+ "n_strong": 75,
+ "assign_tol_ppm": 1.0,
+ "assigned": 223,
+ "iso13C": 114,
+ "iso34S": 25,
+ "duplicate": 0,
+ "removed_filters": 10,
+ "removed_blank": 0,
+ "removed_list": 0,
+ "removed_polyether": 0,
+ "final": 213,
+ "final_err_rms_ppm": 0.45768364791646676,
+ "final_13C_confirmed_pct": 80.18018018018019,
+ "quality": "poor",
+ "descriptors": {
+  "n_formulas": 213,
+  "CHO": 0.38967136150234744,
+  "CHON": 0.2300469483568075,
+  "CHOS": 0.22065727699530516,
+  "CHONS": 0.1596244131455399,
+  "CRAM": 0.4084507042253521,
+  "lasz_lignin": 0.12206572769953052,
+  "lasz_tannin": 0.19718309859154928,
+  "lasz_peptide": 0.06103286384976526,
+  "lasz_lipid": 0.0,
+  "lasz_carbohydrate": 0.14553990610328638,
+  "lasz_aminosugar": 0.0,
+  "lasz_undefinded": 0.47417840375586856,
+  "D01": 0.0,
+  "D02": 0.004694835680751174,
+  "D03": 0.028169014084507043,
+  "D04": 0.0,
+  "D05": 0.0,
+  "D06": 0.014084507042253521,
+  "D07": 0.11267605633802817,
+  "D08": 0.107981220657277,
+  "D09": 0.06103286384976526,
+  "D10": 0.014084507042253521,
+  "D11": 0.009389671361502348,
+  "D12": 0.09389671361502347,
+  "D13": 0.23943661971830985,
+  "D14": 0.09389671361502347,
+  "D15": 0.03286384976525822,
+  "D16": 0.0,
+  "D17": 0.028169014084507043,
+  "D18": 0.03755868544600939,
+  "D19": 0.08450704225352113,
+  "D20": 0.03755868544600939,
+  "mean_mz": 559.5495413875116,
+  "wmean_mz": 575.659586022769,
+  "mean_C": 24.72300469483568,
+  "wmean_C": 24.396241518116355,
+  "mean_H": 30.136150234741784,
+  "wmean_H": 31.704851508002374,
+  "mean_O": 13.497652582159624,
+  "wmean_O": 14.539677124728431,
+  "mean_N": 0.38967136150234744,
+  "wmean_N": 0.5153436878702639,
+  "mean_S": 0.38028169014084506,
+  "wmean_S": 0.3810114996981073,
+  "mean_H/C": 1.2363341032058375,
+  "wmean_H/C": 1.3096162183413305,
+  "mean_O/C": 0.5713689635621987,
+  "wmean_O/C": 0.616721970840818,
+  "mean_DBE": 10.849765258215962,
+  "wmean_DBE": 9.801487608050302,
+  "mean_DBE-O": -2.647887323943662,
+  "wmean_DBE-O": -4.73818951667813,
+  "mean_DBE-OC": -0.13757166067465612,
+  "wmean_DBE-OC": -0.2175595333714716,
+  "mean_AI": 0.08194539017357207,
+  "wmean_AI": 0.0326247352286044,
+  "mean_AI_mod": 0.22230420534406456,
+  "wmean_AI_mod": 0.16062625292167987,
+  "mean_NOSC": -0.007604138328551705,
+  "wmean_NOSC": 0.02316578009737189
+ },
+ "params": {
+  "sn": 6.0,
+  "noise_window": 50.0,
+  "sign": "-",
+  "elements": {
+   "C": [
+    4,
+    51
+   ],
+   "H": [
+    4,
+    101
+   ],
+   "O": [
+    0,
+    26
+   ],
+   "N": [
+    0,
+    2
+   ],
+   "S": [
+    0,
+    2
+   ]
+  },
+  "calib_sn": 10.0,
+  "max_shift_ppm": 5.0,
+  "max_slope": 2.0,
+  "periodic": true,
+  "tol_sigma": 3.0,
+  "tol_min": 0.5,
+  "tol_max": 1.0,
+  "hc_range": [
+   0.3,
+   2.0
+  ],
+  "oc_max": 1.0,
+  "o_min": 1,
+  "fatty_acids": [
+   12,
+   18
+  ],
+  "remove_blank": true,
+  "remove_contaminants": true,
+  "remove_polyether": true,
+  "poor_sigma_ppm": 0.5
+ },
+ "contract": {
+  "version": "1",
+  "peaks": [
+   "sample",
+   "mz_raw",
+   "mz_cal",
+   "calib_ppm",
+   "intensity",
+   "noise",
+   "SN",
+   "apex",
+   "C",
+   "H",
+   "O",
+   "N",
+   "S",
+   "theo_mz",
+   "err_ppm",
+   "assigned",
+   "n_candidates",
+   "formula",
+   "isotope",
+   "parent",
+   "S34_check",
+   "duplicate_formula",
+   "contaminant",
+   "polyether_series",
+   "in_blank",
+   "passes_filters",
+   "final"
+  ],
+  "formulas": [
+   "formula",
+   "C",
+   "H",
+   "O",
+   "N",
+   "S",
+   "theo_mz",
+   "mz_cal",
+   "err_ppm",
+   "n_candidates",
+   "intensity",
+   "rel_intensity",
+   "SN",
+   "S34_check",
+   "elemental_class",
+   "H/C",
+   "O/C",
+   "DBE",
+   "DBE-O",
+   "DBE-OC",
+   "AI",
+   "AI_mod",
+   "NOSC",
+   "CRAM",
+   "class_laszakovits",
+   "square"
+  ],
+  "qc_required": [
+   "sample",
+   "file",
+   "scans",
+   "points",
+   "peaks",
+   "assigned",
+   "final",
+   "quality",
+   "assign_tol_ppm",
+   "params",
+   "descriptors"
+  ],
+  "qc_quality": [
+   "blank",
+   "good",
+   "poor",
+   "reduced mass accuracy"
+  ]
+ },
+ "provenance": {
+  "run_id": "30d1513facc64ed89f18ddb54507cd50",
+  "config_hash": "55d6a662303f7430f88290ae52659abbf8ff788545b7eea9dee2da7bc95efa28",
+  "contract_version": "1",
+  "steps": [
+   {
+    "stage": "convert",
+    "algorithm": "msconvert_profile",
+    "step_id": null
+   },
+   {
+    "stage": "read",
+    "algorithm": "mzml_profile",
+    "step_id": null
+   },
+   {
+    "stage": "noise",
+    "algorithm": "local_robust",
+    "step_id": null
+   },
+   {
+    "stage": "peaks",
+    "algorithm": "local_max_parabola",
+    "step_id": null
+   },
+   {
+    "stage": "library",
+    "algorithm": "brutto_rules",
+    "step_id": null
+   },
+   {
+    "stage": "calibrate",
+    "algorithm": "hough_lowess",
+    "step_id": null
+   },
+   {
+    "stage": "assign",
+    "algorithm": "nearest",
+    "step_id": null
+   },
+   {
+    "stage": "isotopes",
+    "algorithm": "delta_mass",
+    "step_id": null
+   },
+   {
+    "stage": "cleanup",
+    "algorithm": "contaminants",
+    "step_id": null
+   },
+   {
+    "stage": "cleanup",
+    "algorithm": "polyether",
+    "step_id": null
+   },
+   {
+    "stage": "cleanup",
+    "algorithm": "blank",
+    "step_id": null
+   },
+   {
+    "stage": "cleanup",
+    "algorithm": "filters",
+    "step_id": null
+   },
+   {
+    "stage": "descriptors",
+    "algorithm": "formula_metrics",
+    "step_id": null
+   }
+  ]
+ }
+}

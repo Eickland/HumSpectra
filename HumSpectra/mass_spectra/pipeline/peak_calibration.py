@@ -15,7 +15,11 @@ from typing import Callable, Dict, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from ..calibration.calibration import _cv_error_model, _find_period, _fit_error_model
+from .error_model import (
+    cv_error_model as _cv_error_model,
+    find_period as _find_period,
+    fit_error_model as _fit_error_model,
+)
 from .library import C13_ABUNDANCE, C13_DELTA, nearest
 
 

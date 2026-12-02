@@ -59,9 +59,9 @@ def _quality(report, sigma, tol, p: PipelineParams) -> str:
     return "reduced mass accuracy" if tol > p.tol_min else "good"
 
 
-def process_spectrum(path, params: Optional[PipelineParams] = None, blank_formulas: Optional[set] = None,
-                     reference: Optional[Tuple[np.ndarray, Callable]] = None, name: Optional[str] = None
-                     ) -> Tuple[pd.DataFrame, pd.DataFrame, Dict]:
+def _legacy_process_spectrum(path, params: Optional[PipelineParams] = None, blank_formulas: Optional[set] = None,
+                             reference: Optional[Tuple[np.ndarray, Callable]] = None, name: Optional[str] = None
+                             ) -> Tuple[pd.DataFrame, pd.DataFrame, Dict]:
     """
     Обработка одного профильного mzML.
 
@@ -148,6 +148,64 @@ def process_spectrum(path, params: Optional[PipelineParams] = None, blank_formul
     return T, F, qc
 
 
+_REGISTRY = None
+
+
+def _default_registry():
+    global _REGISTRY
+    if _REGISTRY is None:
+        from .core.registry import Registry
+        from .stages import load_catalog
+        from .stages.runners import load_runners
+        reg = Registry()
+        load_catalog(reg)
+        load_runners(reg)
+        _REGISTRY = reg
+    return _REGISTRY
+
+
+def _config_from_params(p: PipelineParams):
+    from .core.config import RunConfig, resolve_config
+    from .recipes import CLASSIC_2026
+    overrides = {
+        "peaks": {"sn": p.sn},
+        "noise": {"window": p.noise_window},
+        "library": {"elements": p.elements, "sign": p.sign},
+        "calibrate": {"calib_sn": p.calib_sn, "max_shift_ppm": p.max_shift_ppm,
+                      "max_slope_ppm_per_100da": p.max_slope, "periodic": p.periodic},
+        "assign": {"sigma_k": p.tol_sigma, "tol_min": p.tol_min, "tol_max": p.tol_max},
+        "cleanup": {"fatty_acids": p.fatty_acids, "hc_range": p.hc_range,
+                    "oc_max": p.oc_max, "o_min": p.o_min},
+        "cleanup.blank": {"remove_blank": p.remove_blank},
+        "cleanup.contaminants": {"remove_contaminants": p.remove_contaminants},
+        "cleanup.polyether": {"remove_polyether": p.remove_polyether},
+    }
+    cfg = RunConfig(recipe=CLASSIC_2026.recipe, steps=CLASSIC_2026.steps, overrides=overrides)
+    return resolve_config(cfg, _default_registry())
+
+
+def process_spectrum(path, params: Optional[PipelineParams] = None, blank_formulas: Optional[set] = None,
+                     reference: Optional[Tuple[np.ndarray, Callable]] = None, name: Optional[str] = None,
+                     db=None, run_id: Optional[str] = None, return_recorder: bool = False,
+                     tic_per_scan: Optional[float] = None, load_model: Optional[dict] = None,
+                     use_baf_tic: bool = False,
+                     project_id: Optional[str] = None, experiment_id: Optional[str] = None,
+                     sample_id: Optional[str] = None):
+    """Новый пайплайн (classic_2026) с провенансом; reference — legacy-путь бланка."""
+    p = params or PipelineParams()
+    if reference is not None:
+        return _legacy_process_spectrum(path, p, blank_formulas, reference, name)
+    from .pipeline import run_spectrum
+    cfg = _config_from_params(p)
+    return run_spectrum(str(path), cfg, _default_registry(), db=db, name=name,
+                        blank_formulas=blank_formulas, run_id=run_id,
+                        params_override=asdict(p), poor_sigma=p.poor_sigma_ppm,
+                        return_recorder=return_recorder, tic_per_scan=tic_per_scan,
+                        use_baf_tic=use_baf_tic, load_model=load_model,
+                        project_id=project_id,
+                        experiment_id=experiment_id, sample_id=sample_id)
+
+
 def process_blank(blank_path, reference_path, params: Optional[PipelineParams] = None):
     """
     Бланк растворителя: калибровка по пробе того же дня (reference_path) + сдвиг по общим пикам,
@@ -160,7 +218,7 @@ def process_blank(blank_path, reference_path, params: Optional[PipelineParams] =
     rmodel, rrep = calibrate_peaks(rpk, cho_subset(formula_library(p.elements, p.sign)), calib_sn=p.calib_sn,
                                    max_shift_ppm=p.max_shift_ppm, max_slope=p.max_slope, periodic=p.periodic)
     bp = PipelineParams(**{**asdict(p), "remove_blank": False, "remove_contaminants": False, "remove_polyether": False})
-    T, _, qc = process_spectrum(blank_path, bp, reference=(rpk["mz"].to_numpy(), rmodel))
+    T, _, qc = _legacy_process_spectrum(blank_path, bp, reference=(rpk["mz"].to_numpy(), rmodel))
     qc.update(reference_sample=str(reference_path), reference_calibration=rrep)
     formulas = set(T.loc[T["assigned"] & ~T["duplicate_formula"], "formula"])
     return T, formulas, qc
@@ -191,12 +249,13 @@ def _resolve(path, raw_dir: Path, exe: str) -> Path:
 
 def _job(args):
     path, name, params, blank_set = args
-    return process_spectrum(path, params, blank_set, name=name)
+    return process_spectrum(path, params, blank_set, name=name, return_recorder=True)
 
 
 def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=None, blank_reference=None,
               groups: Union[None, Dict[str, str], Callable[[str], str]] = None, exclude: Iterable[str] = (),
-              msconvert: str = "msconvert", jobs: int = 1, overwrite: bool = False) -> Dict[str, pd.DataFrame]:
+              msconvert: str = "msconvert", jobs: int = 1, overwrite: bool = False,
+              provenance: bool = True) -> Dict[str, pd.DataFrame]:
     """
     Обработка серии и сводные таблицы.
 
@@ -225,6 +284,10 @@ def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=No
     out = Path(out_dir)
     for d in ("peaks", "formulas", "qc", "mzml"):
         (out / d).mkdir(parents=True, exist_ok=True)
+    prov = None
+    if provenance:
+        from .db import ProvenanceDB
+        prov = ProvenanceDB(str(out / "provenance.sqlite"))
     paths = find_inputs(inputs) if not isinstance(inputs, (list, tuple)) else [Path(x) for x in inputs]
     blank_path = Path(blank) if blank is not None else None
     exclude = set(exclude)
@@ -265,11 +328,17 @@ def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=No
             results = list(ex.map(_job, todo))
     else:
         results = [_job(t) for t in todo]
-    for (path, nm, _, _), (T, F, qc) in zip(todo, results):
+    for (path, nm, _, _), (T, F, qc, rec) in zip(todo, results):
+        if prov is not None:
+            prov.record(rec)
+            prov.finish_run(rec.run.run_id, "ok")
+            qc["provenance"] = rec.provenance_block()
         T.insert(0, "sample", nm)
         T.to_csv(out / "peaks" / f"{nm}.csv", index=False)
         F.to_csv(out / "formulas" / f"{nm}.csv", index=False)
         (out / "qc" / f"{nm}.json").write_text(json.dumps(qc, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
+    if prov is not None:
+        prov.close()
     return summarize(out, groups, names=list(resolved))
 
 

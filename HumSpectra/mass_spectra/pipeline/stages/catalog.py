@@ -1,0 +1,60 @@
+"""Каталог алгоритмов classic_2026: метаданные и параметры (без runner до этапа 1.5)."""
+from __future__ import annotations
+
+from typing import Tuple
+
+from ..core.registry import AlgorithmCard
+from .params import (
+    AssignmentParams, AutoParams, CalibrationParams, CleanupParams, CompositeParams,
+    ConvertParams, DescriptorParams, IsotopeParams, LibraryParams, MassDiffParams,
+    NoiseParams, PeaksParams, ReadParams,
+)
+
+CARDS: Tuple[AlgorithmCard, ...] = (
+    AlgorithmCard("convert", "msconvert_profile", "1.0.0", ConvertParams,
+                  description="Bruker .d/.raw -> profile mzML via msconvert"),
+    AlgorithmCard("read", "mzml_profile", "1.0.0", ReadParams,
+                  description="Profile MS1 spectrum from mzML (pyopenms or builtin)"),
+    AlgorithmCard("noise", "local_robust", "1.0.0", NoiseParams,
+                  description="Local robust noise in 50-Da windows"),
+    AlgorithmCard("peaks", "local_max_parabola", "1.0.0", PeaksParams,
+                  description="Local maxima above S/N; parabolic log centroid"),
+    AlgorithmCard("calibrate", "hough_lowess", "1.0.0", CalibrationParams,
+                  description="Hough coarse shift + LOWESS/periodic error model"),
+    AlgorithmCard("calibrate", "mass_diff", "1.0.0", MassDiffParams,
+                  description="Mass-difference scale calibration (CH2/O/... pairs)"),
+    AlgorithmCard("calibrate", "composite", "1.0.0", CompositeParams,
+                  description="Load correction + Hough/LOWESS + sigma(m)"),
+    AlgorithmCard("calibrate", "auto", "1.0.0", AutoParams,
+                  description="Explicit chain composite -> mass_diff -> none"),
+    AlgorithmCard("library", "brutto_rules", "1.0.0", LibraryParams,
+                  description="CHONS formula library via brutto_gen rules"),
+    AlgorithmCard("assign", "nearest", "1.0.0", AssignmentParams,
+                  description="Nearest formula within adaptive tolerance"),
+    AlgorithmCard("isotopes", "delta_mass", "1.0.0", IsotopeParams,
+                  description="13C/34S isotopologues by mass difference"),
+    AlgorithmCard("cleanup", "blank", "1.0.0", CleanupParams,
+                  description="Remove formulas present in solvent blank"),
+    AlgorithmCard("cleanup", "contaminants", "1.0.0", CleanupParams,
+                  description="Remove ESI(-) contaminants (fatty acids, LAS, ...)"),
+    AlgorithmCard("cleanup", "polyether", "1.0.0", CleanupParams,
+                  description="Remove polyether-like homologous series"),
+    AlgorithmCard("cleanup", "filters", "1.0.0", CleanupParams,
+                  description="Final H/C, O/C, O filters"),
+    AlgorithmCard("descriptors", "formula_metrics", "1.0.0", DescriptorParams,
+                  description="Formula descriptors (DBE, AI, NOSC, CRAM, ...)"),
+)
+
+
+def load_catalog(registry, replace: bool = False) -> int:
+    """Зарегистрировать CARDS в реестре. Возвращает число добавленных карточек."""
+    if replace:
+        for card in CARDS:
+            registry.remove(card.key)
+    n = 0
+    for card in CARDS:
+        if card.key in registry:
+            continue
+        registry.add(card)
+        n += 1
+    return n
