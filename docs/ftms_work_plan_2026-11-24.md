@@ -119,7 +119,7 @@ convert/read → noise → peaks → calibrate → library → assign → isotop
 | 0. База | **выполнено 25.11.2026** | golden на 4 синтетических сценариях, контракты артефактов | `pytest tests/test_golden.py` — 4 passed; см. `ftms_golden_2026-11-25.md` |
 | 1. Каркас + провенанс | 1.5–2 нед | контракты, реестр, pydantic, SQLite, BAF-адаптер, TIC в провенансе; подробно — `ftms_phase1_2026-11-25.md` | parity с текущими результатами; TIC у 100 % Apex-файлов |
 | 2. Калибровка | 1.5–2 нед | load-модель per method, CHO на остаток, mass-diff v2, QC-флаги; 2.1 сделано — `ftms_phase2_2026-11-25.md` | остаток ≤ 0.2 ppm или флаг; A/B на 2–3 сериях |
-| 3. Dataset | 1–1.5 нед | project/experiment, align, consolidate, error_flags, export_paper; 3.1–3.12 сделано — `ftms_phase3_2026-11-26.md` | проект 30+ спектров одним запуском |
+| 3. Dataset | 1–1.5 нед | project/experiment, align, consolidate, error_flags, export_paper; 3.1–3.13 сделано — `ftms_phase3_2026-11-26.md` | проект 30+ спектров одним запуском |
 | 4. Postgres + сервер | 1–1.5 нед | SQLAlchemy/Alembic, API v2, sync/outbox | идемпотентная загрузка, pull-back |
 | 5. Альтернативы | 1–2 нед | CoreMS, candidates_scored, TMDS, centroid-путь | ≥2 алгоритма на assign/peaks |
 | 6. Полировка | 3–5 дн | CLI, entry points, docs, депрекации | внешний пакет регистрирует стадию |

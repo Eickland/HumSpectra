@@ -129,6 +129,14 @@ class MassDiffParams(_Frozen):
         return self
 
 
+class ReferenceOffsetParams(_Frozen):
+    """Калибровка бланка/пробы по эталонной пробе: мода сдвига по общим пикам."""
+    window_ppm: float = Field(default=5.0, gt=0)
+    bin_ppm: float = Field(default=0.1, gt=0)
+    select_ppm: float = Field(default=0.5, gt=0)
+    min_common: int = Field(default=10, ge=1)
+
+
 class CompositeParams(_Frozen):
     """Load-поправка + CHO/Hough + sigma(m)."""
     load_a: float = 0.0

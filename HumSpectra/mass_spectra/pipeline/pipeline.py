@@ -123,6 +123,8 @@ def run_spectrum(source: str, config: ResolvedConfig, registry: Registry,
                  tic_per_scan: Optional[float] = None,
                  use_baf_tic: bool = False,
                  load_model: Optional[Dict[str, Any]] = None,
+                 reference_mz: Optional[np.ndarray] = None,
+                 reference_model=None,
                  project_id: Optional[str] = None,
                  experiment_id: Optional[str] = None,
                  sample_id: Optional[str] = None,
@@ -161,6 +163,10 @@ def run_spectrum(source: str, config: ResolvedConfig, registry: Registry,
             ctx.meta["baf_tic_error"] = f"{type(e).__name__}: {e}"
     if load_model is not None:
         ctx.meta["load_model"] = load_model
+    if reference_mz is not None:
+        ctx.meta["reference_mz"] = np.asarray(reference_mz, float)
+    if reference_model is not None:
+        ctx.meta["reference_model"] = reference_model
     prev_hash = src_hash
 
     for step in config.enabled_steps():

@@ -7,7 +7,7 @@ from ..core.registry import AlgorithmCard
 from .params import (
     AssignmentParams, AutoParams, CalibrationParams, CleanupParams, CompositeParams,
     ConvertParams, DescriptorParams, IsotopeParams, LibraryParams, MassDiffParams,
-    NoiseParams, PeaksParams, ReadParams,
+    NoiseParams, PeaksParams, ReadParams, ReferenceOffsetParams,
 )
 
 CARDS: Tuple[AlgorithmCard, ...] = (
@@ -27,6 +27,8 @@ CARDS: Tuple[AlgorithmCard, ...] = (
                   description="Load correction + Hough/LOWESS + sigma(m)"),
     AlgorithmCard("calibrate", "auto", "1.0.0", AutoParams,
                   description="Explicit chain composite -> mass_diff -> none"),
+    AlgorithmCard("calibrate", "reference_offset", "1.0.0", ReferenceOffsetParams,
+                  description="Offset to a reference sample (same-day blank)"),
     AlgorithmCard("library", "brutto_rules", "1.0.0", LibraryParams,
                   description="CHONS formula library via brutto_gen rules"),
     AlgorithmCard("assign", "nearest", "1.0.0", AssignmentParams,

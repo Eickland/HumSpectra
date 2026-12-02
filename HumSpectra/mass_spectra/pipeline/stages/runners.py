@@ -22,6 +22,7 @@ from ..core.registry import AlgorithmCard
 from .calibrate_auto import AutoRunner
 from .calibrate_composite import CompositeRunner
 from .calibrate_mass_diff import MassDiffRunner
+from .calibrate_reference import ReferenceOffsetRunner
 from .catalog import CARDS
 from .params import (
     AssignmentParams, CalibrationParams, CleanupParams, ConvertParams, DescriptorParams,
@@ -227,6 +228,7 @@ RUNNERS: Dict[tuple, Type] = {
     ("calibrate", "mass_diff"): MassDiffRunner,
     ("calibrate", "composite"): CompositeRunner,
     ("calibrate", "auto"): AutoRunner,
+    ("calibrate", "reference_offset"): ReferenceOffsetRunner,
     ("library", "brutto_rules"): LibraryRunner,
     ("assign", "nearest"): AssignRunner,
     ("isotopes", "delta_mass"): IsotopesRunner,

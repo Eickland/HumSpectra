@@ -3,7 +3,7 @@ from .catalog import CARDS, load_catalog
 from .params import (
     AssignmentParams, AutoParams, CalibrationParams, CleanupParams, CompositeParams,
     ConvertParams, DescriptorParams, IsotopeParams, LibraryParams, MassDiffParams,
-    NoiseParams, PeaksParams, ReadParams,
+    NoiseParams, PeaksParams, ReadParams, ReferenceOffsetParams,
 )
 
 __all__ = [
@@ -11,4 +11,5 @@ __all__ = [
     "AssignmentParams", "AutoParams", "CalibrationParams", "CleanupParams",
     "CompositeParams", "ConvertParams", "DescriptorParams", "IsotopeParams",
     "LibraryParams", "MassDiffParams", "NoiseParams", "PeaksParams", "ReadParams",
+    "ReferenceOffsetParams",
 ]
