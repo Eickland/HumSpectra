@@ -8,7 +8,7 @@ _ELEMENTS = {k: list(v) for k, v in DEFAULT_ELEMENTS.items()}
 
 STEPS = (
     StepConfig(stage="convert", algorithm="msconvert_profile", params={
-        "exe": "msconvert", "ms_levels": "1-", "extra_filters": [],
+        "exe": None, "ms_levels": "1-", "extra_filters": [],
         "timeout_s": 1800.0, "overwrite": False}),
     StepConfig(stage="read", algorithm="mzml_profile", params={
         "ms_level": 1, "use_pyopenms": None}),

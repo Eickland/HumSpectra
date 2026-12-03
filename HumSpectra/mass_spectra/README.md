@@ -32,6 +32,40 @@ python -m pytest tests -q
 humspectra-ms describe --stage calibrate
 ```
 
+### msconvert (ProteoWizard)
+
+Для `.d`/`.raw` нужен `msconvert`. Путь не обязательно прописывать в PATH: программа
+ищется автоматически в порядке
+
+1. явный аргумент (`--msconvert`, поле в web или параметр `run_batch`);
+2. переменная окружения `HUMSPECTRA_MSCONVERT`;
+3. сохранённая настройка в профиле пользователя
+   (`%APPDATA%\HumSpectra\settings.json`; Linux — `~/.config/humspectra/settings.json`);
+4. `PATH`;
+5. стандартные каталоги ProteoWizard (`Program Files`, `%LOCALAPPDATA%\Apps\ProteoWizard*`).
+
+Проверить и сохранить путь:
+
+```bash
+humspectra-ms doctor
+humspectra-ms doctor --set-msconvert "C:\Program Files\ProteoWizard\ProteoWizard 3.0.21229\msconvert.exe"
+```
+
+`--set-msconvert ""` сбрасывает настройку. Для разового запуска путь передаётся
+`humspectra-ms run ... --msconvert <путь>` или полем «msconvert только для этого запуска»
+в web; общая настройка задаётся в панели «msconvert (ProteoWizard)» и хранится
+в профиле пользователя.
+
+Новое устройство можно подготовить одним скриптом (Windows):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+Скрипт ставит пакет (`pip install -e .`), проверяет msconvert и при необходимости
+принимает путь (`-Msconvert`), каталог (`-PwizDir`) или zip-архив (`-PwizZip`).
+ProteoWizard: <https://www.proteowizard.org/download.html>.
+
 ---
 
 ## 2. Быстрый старт
@@ -88,10 +122,13 @@ humspectra-ms web --root "C:\Users\Kirill\Desktop\Lab" --port 8765
 
 UI позволяет:
 
+- выбрать папку кнопкой «Выбрать папку…» (встроенный обозреватель каталогов) или ввести путь вручную;
 - просканировать папку и выбрать спектры/бланк;
-- выбрать рецепт `classic_2026` или `recommended_2026`;
+- выбрать pipeline `classic_2026` или `recommended_2026`;
 - задать общие параметры (SN, калибровка, окно assign);
+- увидеть, найден ли msconvert, и сохранить путь (панель «msconvert (ProteoWizard)»);
 - запустить обработку и смотреть прогресс;
+- вернуться к прошлым запускам: они восстанавливаются из `web_runs/*/out/job.json` после перезапуска сервера;
 - посмотреть QC/статистику и скачать ZIP.
 
 Сервис локальный: по умолчанию доступны только корни из `--root` (и

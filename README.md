@@ -15,4 +15,5 @@
 # Масс-спектры FT-ICR: конвейер обработки
 ## Подпакет `HumSpectra.mass_spectra.pipeline` — модульная обработка FT-ICR MS: стадии с выбором алгоритмов, провенанс, replay, dataset-уровень, статья.
 ## Быстрый старт, стадии и инструкция по добавлению алгоритмов: [HumSpectra/mass_spectra/README.md](HumSpectra/mass_spectra/README.md).
+## Для `.d`/`.raw` нужен msconvert; путь ищется автоматически (`humspectra-ms doctor`), новое устройство готовится скриптом `install.ps1`.
 ## Тесты: `python -m pytest tests -q`; CLI: `humspectra-ms describe --stage calibrate`.

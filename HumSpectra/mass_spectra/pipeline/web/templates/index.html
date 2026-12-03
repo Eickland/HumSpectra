@@ -16,10 +16,25 @@
 </header>
 
 <main>
+  <section class="card" id="tools-card">
+    <h2>msconvert (ProteoWizard)</h2>
+    <div class="row">
+      <span id="msconvert-status" class="muted">проверка…</span>
+      <button id="msconvert-refresh" class="ghost" type="button">Проверить</button>
+    </div>
+    <div class="row">
+      <input id="msconvert-path" type="text" placeholder="путь к msconvert.exe (пусто — автопоиск)" spellcheck="false">
+      <button id="msconvert-save" class="primary" type="button">Сохранить</button>
+      <button id="msconvert-clear" class="ghost" type="button">Сбросить</button>
+    </div>
+    <p class="muted" id="msconvert-hint">Ищем в PATH и стандартных каталогах ProteoWizard. Настройка хранится в профиле пользователя.</p>
+  </section>
+
   <section class="card">
     <h2>1. Данные</h2>
     <div class="row">
       <input id="path" type="text" placeholder="C:\Users\Kirill\Desktop\Lab\KNP-2026\results\runs" spellcheck="false">
+      <button id="browse" class="ghost" type="button">Выбрать папку…</button>
       <button id="scan" class="primary">Сканировать</button>
     </div>
     <p class="muted">Можно указать папку с mzML/.d или отдельный файл. Доступны только разрешённые корни.</p>
@@ -40,7 +55,7 @@
   <section class="card">
     <h2>2. Обработка</h2>
     <div class="grid">
-      <label>Рецепт
+      <label>Pipeline
         <select id="recipe">
           <option value="classic_2026">classic_2026 — hough_lowess</option>
           <option value="recommended_2026">recommended_2026 — composite + sigma(m)</option>
@@ -69,6 +84,11 @@
       </label>
     </div>
     <div class="row">
+      <label style="flex:1 1 520px">msconvert только для этого запуска
+        <input id="job-msconvert" type="text" placeholder="пусто — авто или сохранённая настройка" spellcheck="false">
+      </label>
+    </div>
+    <div class="row">
       <button id="start" class="primary">Запустить</button>
       <span id="start-status" class="muted"></span>
     </div>
@@ -77,7 +97,7 @@
   <section class="card">
     <h2>3. Запуски</h2>
     <table>
-      <thead><tr><th>ID</th><th>Статус</th><th>Прогресс</th><th>Рецепт</th><th>Создан</th><th>Формулы</th></tr></thead>
+      <thead><tr><th>ID</th><th>Статус</th><th>Прогресс</th><th>Pipeline</th><th>Создан</th><th>Формулы</th></tr></thead>
       <tbody id="jobs"><tr><td colspan="6" class="muted">пока пусто</td></tr></tbody>
     </table>
   </section>
@@ -95,6 +115,25 @@
   </section>
 
   <div id="error" class="error hidden"></div>
+
+  <div id="browser" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="browser-title">
+    <div class="modal-card">
+      <div class="row between">
+        <h2 id="browser-title">Папка со спектрами</h2>
+        <button id="browser-close" class="ghost" type="button">Закрыть</button>
+      </div>
+      <div class="row" id="browser-roots"></div>
+      <div id="browser-crumbs"></div>
+      <div class="dir-list" id="browser-list"></div>
+      <div class="row between">
+        <span id="browser-status" class="muted"></span>
+        <div class="row">
+          <button id="browser-up" class="ghost" type="button">Вверх</button>
+          <button id="browser-choose" class="primary" type="button">Выбрать эту папку</button>
+        </div>
+      </div>
+    </div>
+  </div>
 </main>
 <footer class="muted">Локальный сервис. Файлы не покидают машину; обработка идёт в <code>web_runs/</code>.</footer>
 <script src="/static/app.js"></script>

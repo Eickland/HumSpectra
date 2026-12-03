@@ -17,7 +17,7 @@ class _Frozen(BaseModel):
 
 
 class ConvertParams(_Frozen):
-    exe: str = "msconvert"
+    exe: Optional[str] = None
     ms_levels: str = "1-"
     extra_filters: Tuple[str, ...] = ()
     timeout_s: float = Field(default=1800.0, gt=0)

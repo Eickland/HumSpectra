@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import threading
 import traceback
@@ -17,22 +18,80 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from starlette.requests import Request
 
+from .. import settings
 from ..run import PipelineParams, _default_registry, run_batch
+from ..tools import MsconvertNotFound, describe_msconvert, resolve_msconvert
 
 _HERE = Path(__file__).resolve().parent
 _TEMPLATES = Jinja2Templates(directory=str(_HERE / "templates"))
 
+_BROWSE_SKIP = {"__pycache__", "System Volume Information", "$RECYCLE.BIN"}
+
+
+def _records(df: pd.DataFrame) -> List[Dict[str, Any]]:
+    """Записи таблицы, безопасные для JSON: без NaN/inf и numpy-скаляров."""
+    rows: List[Dict[str, Any]] = []
+    for row in df.to_dict("records"):
+        clean: Dict[str, Any] = {}
+        for key, value in row.items():
+            if value is None or (isinstance(value, float) and not math.isfinite(value)):
+                clean[key] = None
+                continue
+            if isinstance(value, np.generic):
+                value = value.item()
+                if isinstance(value, float) and not math.isfinite(value):
+                    value = None
+            elif pd.isna(value):
+                value = None
+            clean[key] = value
+        rows.append(clean)
+    return rows
+
+
+def _read_csv_records(path: Path) -> List[Dict[str, Any]]:
+    """Содержимое CSV как JSON-безопасные записи; нет файла — пустой список."""
+    if not path.exists():
+        return []
+    return _records(pd.read_csv(path))
+
+
+_ARCHIVE_SKIP_DIRS = {"mzml"}
+_ARCHIVE_SKIP_SUFFIXES = {".mzml", ".mzxml", ".raw", ".wiff", ".baf"}
+
+
+def _zip_job(out: Path) -> io.BytesIO:
+    """ZIP с результатами: без mzML, .d, .raw и других сырых спектров."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in out.rglob("*"):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(out)
+            parents = [part.lower() for part in rel.parts[:-1]]
+            if any(part in _ARCHIVE_SKIP_DIRS or part.endswith(".d") for part in parents):
+                continue
+            if rel.suffix.lower() in _ARCHIVE_SKIP_SUFFIXES:
+                continue
+            archive.write(path, rel.as_posix())
+    buf.seek(0)
+    return buf
+
 
 class ScanRequest(BaseModel):
     path: str
+
+
+class SettingsRequest(BaseModel):
+    msconvert: Optional[str] = None
 
 
 class JobRequest(BaseModel):
@@ -42,6 +101,7 @@ class JobRequest(BaseModel):
     groups: Optional[Dict[str, str]] = None
     params: Optional[Dict[str, Any]] = None
     out_dir: Optional[str] = None
+    msconvert: Optional[str] = None
 
 
 @dataclass
@@ -53,6 +113,7 @@ class Job:
     groups: Optional[Dict[str, str]]
     out_dir: str
     params: Dict[str, Any]
+    msconvert: Optional[str] = None
     status: str = "queued"       # queued | running | done | error | cancelled
     progress: int = 0
     message: str = ""
@@ -64,9 +125,9 @@ class Job:
     def to_dict(self) -> Dict[str, Any]:
         return {"job_id": self.job_id, "inputs": self.inputs, "blank": self.blank,
                 "recipe": self.recipe, "groups": self.groups, "out_dir": self.out_dir,
-                "params": self.params, "status": self.status, "progress": self.progress,
-                "message": self.message, "error": self.error, "created": self.created,
-                "finished": self.finished, "summary": self.summary}
+                "params": self.params, "msconvert": self.msconvert, "status": self.status,
+                "progress": self.progress, "message": self.message, "error": self.error,
+                "created": self.created, "finished": self.finished, "summary": self.summary}
 
 
 def _roots(values: Optional[List[str]]) -> List[Path]:
@@ -113,7 +174,8 @@ def _run_job(job: Job, roots: List[Path], work: Path) -> None:
         job.progress = 10
         job.message = "обработка спектров"
         res = run_batch(job.inputs, job.out_dir, params=params, blank=job.blank,
-                        groups=job.groups, recipe=job.recipe, jobs=1, provenance=True)
+                        groups=job.groups, recipe=job.recipe, jobs=1, provenance=True,
+                        msconvert=job.msconvert)
         qc = res.get("qc")
         job.progress = 95
         job.message = "сводка"
@@ -136,12 +198,51 @@ def _run_job(job: Job, roots: List[Path], work: Path) -> None:
             json.dumps(job.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+def _load_jobs(work: Path) -> Dict[str, Job]:
+    """Восстановить завершённые запуски из web_runs/<id>/out/job.json после рестарта."""
+    loaded: Dict[str, Job] = {}
+    for path in sorted(work.glob("*/out/job.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            job_id = str(data["job_id"])
+            if job_id in loaded:
+                continue
+            job = Job(
+                job_id=job_id,
+                inputs=list(data.get("inputs") or []),
+                blank=data.get("blank"),
+                recipe=data.get("recipe") or "classic_2026",
+                groups=data.get("groups"),
+                out_dir=str(data.get("out_dir") or path.parent),
+                params=data.get("params") or {},
+                msconvert=data.get("msconvert"),
+                status=data.get("status") or "done",
+                progress=int(data.get("progress") or 0),
+                message=data.get("message") or "",
+                error=data.get("error"),
+                created=data.get("created") or datetime.now().isoformat(timespec="seconds"),
+                finished=data.get("finished"),
+                summary=data.get("summary"),
+            )
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if job.status in ("queued", "running"):
+            job.status = "error"
+            job.message = "прервано"
+            job.error = "сервер был перезапущен во время обработки"
+        loaded[job_id] = job
+    return loaded
+
+
 def create_app(allowed_roots: Optional[List[str]] = None,
-               work_dir: Optional[str] = None) -> FastAPI:
+               work_dir: Optional[str] = None,
+               msconvert: Optional[str] = None) -> FastAPI:
     roots = _roots(allowed_roots)
     work = Path(work_dir).expanduser().resolve() if work_dir else Path.cwd() / "web_runs"
     work.mkdir(parents=True, exist_ok=True)
-    jobs: Dict[str, Job] = {}
+    msconvert = (msconvert or "").strip() or None
+    server_msconvert = str(resolve_msconvert(msconvert)) if msconvert else None
+    jobs: Dict[str, Job] = _load_jobs(work)
     lock = threading.Lock()
 
     app = FastAPI(title="HumSpectra FT-ICR MS", version="0.1")
@@ -162,7 +263,64 @@ def create_app(allowed_roots: Optional[List[str]] = None,
 
     @app.get("/api/config")
     def config():
-        return {"roots": [str(r) for r in roots], "work_dir": str(work)}
+        return {"roots": [str(r) for r in roots], "work_dir": str(work),
+                "msconvert": server_msconvert}
+
+    @app.get("/api/settings")
+    def get_settings():
+        return {"settings_path": str(settings.settings_path()),
+                "server_default": server_msconvert,
+                "msconvert": {**describe_msconvert(), "saved": settings.get_msconvert()}}
+
+    @app.put("/api/settings")
+    def put_settings(req: SettingsRequest):
+        value = (req.msconvert or "").strip()
+        try:
+            if value:
+                path = resolve_msconvert(value)
+                settings.set_msconvert(str(path))
+            else:
+                settings.set_msconvert(None)
+        except MsconvertNotFound as exc:
+            raise HTTPException(422, str(exc))
+        except OSError as exc:
+            raise HTTPException(500, f"не удалось сохранить настройки: {exc}")
+        return get_settings()
+
+    @app.get("/api/browse")
+    def browse(path: Optional[str] = None):
+        """Подпапки внутри разрешённых корней — для окна выбора папки."""
+        if not path:
+            return {"path": None, "parent": None, "root": None,
+                    "roots": [str(r) for r in roots], "dirs": []}
+        p = _safe(path, roots)
+        if p.is_file():
+            p = p.parent
+        if not p.is_dir():
+            raise HTTPException(400, f"not a directory: {p}")
+        root = next((r for r in roots if p == r or p.is_relative_to(r)), None)
+        parent = p.parent if root is not None and p != root else None
+        if parent is not None and not (parent == root or parent.is_relative_to(root)):
+            parent = None
+        dirs = []
+        try:
+            with os.scandir(p) as entries:
+                for entry in entries:
+                    try:
+                        if entry.name.startswith(".") or entry.name in _BROWSE_SKIP:
+                            continue
+                        if entry.is_symlink() or not entry.is_dir():
+                            continue
+                    except OSError:
+                        continue
+                    dirs.append({"name": entry.name, "path": entry.path,
+                                 "is_dot_d": entry.name.lower().endswith(".d")})
+        except OSError as exc:
+            raise HTTPException(403, f"cannot read {p}: {exc}")
+        dirs.sort(key=lambda item: item["name"].casefold())
+        return {"path": str(p), "parent": str(parent) if parent else None,
+                "root": str(root) if root else None,
+                "roots": [str(r) for r in roots], "dirs": dirs}
 
     @app.post("/api/scan")
     def scan(req: ScanRequest):
@@ -190,12 +348,19 @@ def create_app(allowed_roots: Optional[List[str]] = None,
         inputs = [str(_safe(x, roots)) for x in req.inputs]
         blank = str(_safe(req.blank, roots)) if req.blank else None
         params = _pick_params(req.params)
+        job_msconvert = server_msconvert
+        value = (req.msconvert or "").strip()
+        if value:
+            try:
+                job_msconvert = str(resolve_msconvert(value))
+            except MsconvertNotFound as exc:
+                raise HTTPException(422, str(exc))
         job_id = uuid.uuid4().hex[:12]
         out_dir = (_safe(req.out_dir, roots, must_exist=False) if req.out_dir
                    else work / job_id / "out")
         out_dir.mkdir(parents=True, exist_ok=True)
         job = Job(job_id=job_id, inputs=inputs, blank=blank, recipe=req.recipe,
-                  groups=req.groups, out_dir=str(out_dir),
+                  groups=req.groups, out_dir=str(out_dir), msconvert=job_msconvert,
                   params={k: v for k, v in (req.params or {}).items()})
         with lock:
             jobs[job_id] = job
@@ -222,16 +387,9 @@ def create_app(allowed_roots: Optional[List[str]] = None,
             raise HTTPException(404, "job not found")
         out = Path(job.out_dir)
 
-        def _read(name):
-            p = out / name
-            if not p.exists():
-                return []
-            df = pd.read_csv(p)
-            return df.where(pd.notna(df), None).to_dict("records")
-
-        return {"job": job.to_dict(), "qc": _read("summary_qc.csv"),
-                "descriptors": _read("summary_descriptors.csv"),
-                "statistics": _read("statistics.csv")}
+        return {"job": job.to_dict(), "qc": _read_csv_records(out / "summary_qc.csv"),
+                "descriptors": _read_csv_records(out / "summary_descriptors.csv"),
+                "statistics": _read_csv_records(out / "statistics.csv")}
 
     @app.get("/api/jobs/{job_id}/download")
     def download(job_id: str):
@@ -241,13 +399,10 @@ def create_app(allowed_roots: Optional[List[str]] = None,
         out = Path(job.out_dir)
         if not out.exists():
             raise HTTPException(404, "output not found")
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-            for f in out.rglob("*"):
-                if f.is_file():
-                    z.write(f, f.relative_to(out))
-        buf.seek(0)
-        return FileResponse(io.BytesIO(buf.read()), media_type="application/zip",
-                            filename=f"humspectra_{job_id}.zip")
+        return Response(
+            content=_zip_job(out).getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="humspectra_{job_id}.zip"'},
+        )
 
     return app

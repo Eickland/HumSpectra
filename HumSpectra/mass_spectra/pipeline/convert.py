@@ -4,11 +4,15 @@
 Спектр остаётся профильным (без peakPicking): пики выделяет pipeline.peaks.pick_peaks.
 Лишние нулевые точки удаляются фильтром zeroSamples removeExtra — так конвертированы данные серии
 monitoring (msconvert 3.0.21229). msconvert можно запускать и через обёртку (Docker + Wine), путь передаётся в exe.
+
+Если exe не задан, программа ищется автоматически (см. pipeline.tools.resolve_msconvert):
+явный путь → HUMSPECTRA_MSCONVERT → настройки → PATH → стандартные каталоги ProteoWizard.
 """
-import shutil
 import subprocess
 from pathlib import Path
 from typing import List, Optional, Sequence
+
+from .tools import MsconvertNotFound, resolve_msconvert
 
 RAW_SUFFIXES = (".d", ".raw", ".wiff", ".baf")
 
@@ -22,10 +26,12 @@ def msconvert_args(src, out_dir, ms_levels: str = "1-", extra_filters: Sequence[
     return args
 
 
-def convert_to_mzml(src, out_dir, exe: str = "msconvert", overwrite: bool = False, timeout: Optional[float] = 1800,
-                    **kwargs) -> Path:
+def convert_to_mzml(src, out_dir, exe: Optional[str] = None, overwrite: bool = False,
+                    timeout: Optional[float] = 1800, **kwargs) -> Path:
     """
     Конвертирует один файл прибора в out_dir/<имя>.mzML; уже существующий результат не пересчитывается.
+
+    exe=None — автопоиск msconvert; если путь задан явно, он должен существовать.
 
     Return
     ------
@@ -35,9 +41,15 @@ def convert_to_mzml(src, out_dir, exe: str = "msconvert", overwrite: bool = Fals
     out = out_dir / (src.stem + ".mzML")
     if out.exists() and not overwrite:
         return out
-    exe_path = shutil.which(exe) or exe
+    exe_path = resolve_msconvert(exe)
     out_dir.mkdir(parents=True, exist_ok=True)
-    res = subprocess.run([exe_path] + msconvert_args(src, out_dir, **kwargs), capture_output=True, text=True, timeout=timeout)
+    try:
+        res = subprocess.run([str(exe_path)] + msconvert_args(src, out_dir, **kwargs),
+                             capture_output=True, text=True, timeout=timeout)
+    except OSError as exc:
+        raise MsconvertNotFound(
+            [f"не удалось запустить {exe_path}: {exc}"],
+            hint="Файл msconvert найден, но не запускается.") from exc
     if res.returncode != 0 or not out.exists():
         raise RuntimeError(f"msconvert ({res.returncode}) не создал {out}:\n{res.stdout[-1500:]}\n{res.stderr[-1500:]}")
     return out

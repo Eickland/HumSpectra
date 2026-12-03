@@ -22,4 +22,5 @@ from .contaminants import esi_negative_contaminants, polyether_series
 from .descriptors import formula_metrics, sample_descriptors
 from .statistics import compare_groups, cliffs_delta, benjamini_hochberg
 from .convert import convert_to_mzml, msconvert_args, find_inputs
+from .tools import MsconvertNotFound, msconvert_version, resolve_msconvert
 from .run import PipelineParams, process_blank, process_spectrum, run_batch, summarize

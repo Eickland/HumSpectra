@@ -1,6 +1,8 @@
 const $ = (id) => document.getElementById(id);
 let scanned = [];
 let selectedJob = null;
+let browsePath = null;
+let browseParent = null;
 
 function esc(v) {
   return String(v ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -27,6 +29,139 @@ async function loadConfig() {
     $("roots").textContent = "Корни: " + c.roots.join(" · ");
     $("path").value = c.roots[0] || "";
   } catch (e) { showError(e.message); }
+}
+
+function renderSettings(s) {
+  const m = s.msconvert || {};
+  const status = $("msconvert-status");
+  if (m.found) {
+    status.textContent = `найден: ${m.path}` + (m.version ? ` · ProteoWizard ${m.version}` : "");
+    status.className = "muted ok";
+    status.title = m.source ? `источник: ${m.source}` : "";
+  } else if (s.server_default) {
+    status.textContent = `автопоиск не нашёл; сервер запущен с ${s.server_default}`;
+    status.className = "muted";
+    status.title = "";
+  } else {
+    status.textContent = "не найден — укажите путь к msconvert.exe";
+    status.className = "muted bad";
+    status.title = "";
+  }
+  $("msconvert-path").value = m.saved || "";
+  $("msconvert-hint").textContent = `Настройки: ${s.settings_path}`;
+}
+
+async function loadSettings() {
+  try { renderSettings(await api("/api/settings")); }
+  catch (e) { showError(e.message); }
+}
+
+async function saveMsconvert(value) {
+  try {
+    showError("");
+    renderSettings(await api("/api/settings", {
+      method: "PUT", body: JSON.stringify({msconvert: value})
+    }));
+  } catch (e) { showError(e.message); }
+}
+
+function closeBrowser() {
+  $("browser").classList.add("hidden");
+  document.body.classList.remove("modal-open");
+}
+
+function setBrowseStatus(text) {
+  $("browser-status").textContent = text || "";
+}
+
+function dirRow(item, kind) {
+  const row = document.createElement("button");
+  row.type = "button";
+  row.className = "dir";
+  const name = document.createElement("span");
+  name.className = "name";
+  name.textContent = item.name;
+  row.appendChild(name);
+  const tagText = kind || (item.is_dot_d ? ".d" : "");
+  if (tagText) {
+    const tag = document.createElement("span");
+    tag.className = "badge";
+    tag.textContent = tagText;
+    row.appendChild(tag);
+  }
+  row.onclick = () => loadDir(item.path).catch(e => showError(e.message));
+  return row;
+}
+
+function renderBrowser(data) {
+  browsePath = data.path || null;
+  browseParent = data.parent || null;
+  const rootsBox = $("browser-roots");
+  rootsBox.innerHTML = "";
+  (data.roots || []).forEach(root => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "crumb";
+    button.textContent = root;
+    button.title = root;
+    button.onclick = () => loadDir(root).catch(e => showError(e.message));
+    rootsBox.appendChild(button);
+  });
+  $("browser-crumbs").textContent = data.path || "Выберите корень";
+  const list = $("browser-list");
+  list.innerHTML = "";
+  if (!data.path) {
+    if (!(data.roots || []).length) {
+      const empty = document.createElement("div");
+      empty.className = "dir muted";
+      empty.textContent = "Нет доступных корней — запустите web с --root";
+      list.appendChild(empty);
+    } else {
+      (data.roots || []).forEach(root => list.appendChild(dirRow({name: root, path: root}, "корень")));
+    }
+  } else if (!(data.dirs || []).length) {
+    const empty = document.createElement("div");
+    empty.className = "dir muted";
+    empty.textContent = "подпапок нет";
+    list.appendChild(empty);
+  } else {
+    data.dirs.forEach(item => list.appendChild(dirRow(item)));
+  }
+  $("browser-up").disabled = !browseParent;
+  $("browser-choose").disabled = !browsePath;
+  setBrowseStatus(data.path
+    ? `подпапок: ${(data.dirs || []).length}`
+    : `корней: ${(data.roots || []).length}`);
+}
+
+async function loadDir(path) {
+  const query = path ? `?path=${encodeURIComponent(path)}` : "";
+  renderBrowser(await api(`/api/browse${query}`));
+}
+
+async function openBrowser() {
+  showError("");
+  $("browser").classList.remove("hidden");
+  document.body.classList.add("modal-open");
+  renderBrowser({path: null, parent: null, roots: [], dirs: []});
+  setBrowseStatus("загрузка…");
+  const start = $("path").value.trim();
+  try {
+    if (start) {
+      try {
+        await loadDir(start);
+      } catch (e) {
+        await loadDir(null);
+        setBrowseStatus("стартовая папка недоступна — выберите корень");
+      }
+    } else {
+      await loadDir(null);
+    }
+  } catch (e) {
+    showError(e.message);
+    closeBrowser();
+  }
+  $("browser-close").focus();
 }
 
 async function scan() {
@@ -85,7 +220,7 @@ async function startJob() {
   try {
     const job = await api("/api/jobs", {method: "POST", body: JSON.stringify({
       inputs, blank: $("blank").value || null, recipe: $("recipe").value,
-      groups, params
+      groups, params, msconvert: $("job-msconvert").value.trim() || null
     })});
     $("start-status").textContent = "Job " + job.job_id;
     selectedJob = job.job_id;
@@ -136,7 +271,7 @@ async function showResults(id) {
     $("result-id").textContent = "· " + id;
     $("download").href = `/api/jobs/${id}/download`;
     const j = r.job || {};
-    $("summary").innerHTML = `<p><b>Статус:</b> ${esc(j.status)} · <b>Рецепт:</b> ${esc(j.recipe)} ·
+    $("summary").innerHTML = `<p><b>Статус:</b> ${esc(j.status)} · <b>Pipeline:</b> ${esc(j.recipe)} ·
       <b>Спектров:</b> ${esc(j.summary?.n_spectra ?? "—")} · <b>Папка:</b> <code>${esc(j.out_dir)}</code></p>`;
     const qcCols = ["sample", "quality", "final_formulas", "assigned", "iso13C",
                     "calib_n", "calib_rms_ppm", "sigma_strong_ppm", "assign_tol_ppm"];
@@ -149,11 +284,32 @@ async function showResults(id) {
 
 $("scan").onclick = scan;
 $("start").onclick = startJob;
+$("browse").onclick = openBrowser;
+$("browser-close").onclick = closeBrowser;
+$("browser-up").onclick = () => {
+  if (browseParent) loadDir(browseParent).catch(e => showError(e.message));
+};
+$("browser-choose").onclick = () => {
+  if (!browsePath) return;
+  $("path").value = browsePath;
+  closeBrowser();
+  scan();
+};
+$("browser").addEventListener("click", e => {
+  if (e.target === $("browser")) closeBrowser();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("browser").classList.contains("hidden")) closeBrowser();
+});
+$("msconvert-save").onclick = () => saveMsconvert($("msconvert-path").value.trim() || null);
+$("msconvert-clear").onclick = () => { $("msconvert-path").value = ""; saveMsconvert(null); };
+$("msconvert-refresh").onclick = loadSettings;
 $("select-all").onclick = () => {
   document.querySelectorAll("#files input[type=checkbox]").forEach(cb => cb.checked = true);
 };
 $("path").addEventListener("keydown", e => { if (e.key === "Enter") scan(); });
 
 loadConfig();
+loadSettings();
 refreshJobs();
 setInterval(refreshJobs, 3000);

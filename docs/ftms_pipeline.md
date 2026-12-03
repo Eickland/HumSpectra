@@ -24,6 +24,14 @@ peaks, formulas, qc = process_spectrum("sample.mzML")          # один спе
 `apply_snr.py`) пропускаются. Файлы прибора конвертируются `msconvert` (`--msconvert` — путь к программе или обёртке
 Docker/Wine) в профильный mzML с фильтром `zeroSamples removeExtra`, без `peakPicking`.
 
+Если `--msconvert` не задан, программа ищется автоматически: `HUMSPECTRA_MSCONVERT` → сохранённая настройка
+(`%APPDATA%\HumSpectra\settings.json`) → `PATH` → стандартные каталоги ProteoWizard. Проверить и сохранить путь:
+
+```bash
+humspectra-ms doctor
+humspectra-ms doctor --set-msconvert "<путь>\msconvert.exe"
+```
+
 ## Шаги
 
 | Шаг | Модуль | Что делается |

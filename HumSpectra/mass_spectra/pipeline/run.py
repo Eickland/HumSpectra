@@ -162,7 +162,7 @@ def _group_of(name: str, groups) -> str:
     return groups(name)
 
 
-def _resolve(path, raw_dir: Path, exe: str) -> Path:
+def _resolve(path, raw_dir: Path, exe: Optional[str]) -> Path:
     path = Path(path)
     if path.suffix.lower() == ".mzml":
         return path
@@ -174,6 +174,18 @@ def _resolve(path, raw_dir: Path, exe: str) -> Path:
     raise FileNotFoundError(path)
 
 
+def _msconvert_info(paths: Iterable[Path], exe: Optional[str]) -> Optional[dict]:
+    """Имя и версия msconvert для qc, если в серии есть файлы прибора."""
+    if not any(Path(p).suffix.lower() in RAW_SUFFIXES for p in paths):
+        return None
+    from .tools import msconvert_version, resolve_msconvert
+    try:
+        path = resolve_msconvert(exe)
+    except Exception:  # noqa: BLE001 — конвертация уже упала бы раньше
+        return None
+    return {"exe": path.name, "version": msconvert_version(path)}
+
+
 def _job(args):
     path, name, params, blank_set, recipe = args
     return process_spectrum(path, params, blank_set, name=name,
@@ -183,10 +195,14 @@ def _job(args):
 def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=None,
               blank_reference=None,
               groups: Union[None, Dict[str, str], Callable[[str], str]] = None,
-              exclude: Iterable[str] = (), msconvert: str = "msconvert", jobs: int = 1,
+              exclude: Iterable[str] = (), msconvert: Optional[str] = None, jobs: int = 1,
               overwrite: bool = False, provenance: bool = True,
               recipe: str = "classic_2026") -> Dict[str, pd.DataFrame]:
-    """Обработка серии и сводные таблицы (peaks/, formulas/, qc/, provenance.sqlite)."""
+    """Обработка серии и сводные таблицы (peaks/, formulas/, qc/, provenance.sqlite).
+
+    msconvert=None — автопоиск программы (pipeline.tools.resolve_msconvert); явный путь
+    используется как есть и должен существовать.
+    """
     p = params or PipelineParams()
     out = Path(out_dir)
     for d in ("peaks", "formulas", "qc", "mzml"):
@@ -210,6 +226,7 @@ def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=No
             warnings.warn(f"{stem}: несколько файлов, второй назван {nm}")
         names[nm] = x
     resolved = {nm: _resolve(x, out / "mzml", msconvert) for nm, x in names.items()}
+    convert_info = _msconvert_info(names.values(), msconvert)
 
     blank_set = None
     if blank_path is not None:
@@ -222,6 +239,8 @@ def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=No
         elif blank_reference in resolved:
             blank_reference = resolved[blank_reference]
         bT, blank_set, bqc = process_blank(bmz, blank_reference, p)
+        if convert_info:
+            bqc["msconvert"] = convert_info
         bT.to_csv(out / "peaks" / "BLANK.csv", index=False)
         pd.DataFrame({"formula": sorted(blank_set)}).to_csv(out / "blank_formulas.csv", index=False)
         (out / "qc" / "BLANK.json").write_text(
@@ -242,6 +261,8 @@ def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=No
             prov.record(rec)
             prov.finish_run(rec.run.run_id, "ok")
             qc["provenance"] = rec.provenance_block()
+        if convert_info:
+            qc["msconvert"] = convert_info
         T.insert(0, "sample", nm)
         T.to_csv(out / "peaks" / f"{nm}.csv", index=False)
         F.to_csv(out / "formulas" / f"{nm}.csv", index=False)

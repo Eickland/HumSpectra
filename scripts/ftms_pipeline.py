@@ -32,7 +32,8 @@ def main():
     ap.add_argument("--group", action="append", default=[], metavar="ИМЯ=REGEX",
                     help="группа проб по регулярному выражению в имени; первое совпадение выигрывает")
     ap.add_argument("--exclude", nargs="*", default=[], help="имена проб, которые не обрабатываются")
-    ap.add_argument("--msconvert", default="msconvert", help="путь к msconvert (или обёртке)")
+    ap.add_argument("--msconvert", default=None,
+                    help="путь к msconvert (по умолчанию — автопоиск: PATH, настройки, стандартные каталоги)")
     ap.add_argument("--sn", type=float, default=6.0, help="порог пиков по локальному S/N (по умолчанию 6)")
     ap.add_argument("--tol-min", type=float, default=0.5); ap.add_argument("--tol-max", type=float, default=1.0)
     ap.add_argument("--fatty-acids", type=int, nargs=2, default=(12, 18), metavar=("MIN", "MAX"),
