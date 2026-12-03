@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HumSpectra · FT-ICR MS</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>HumSpectra <span>FT-ICR MS</span></h1>
+    <p class="muted">Локальный обработчик: mzML / Bruker .d → пики → калибровка → формулы → проект → статья</p>
+  </div>
+  <div id="roots" class="muted"></div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>1. Данные</h2>
+    <div class="row">
+      <input id="path" type="text" placeholder="C:\Users\Kirill\Desktop\Lab\KNP-2026\results\runs" spellcheck="false">
+      <button id="scan" class="primary">Сканировать</button>
+    </div>
+    <p class="muted">Можно указать папку с mzML/.d или отдельный файл. Доступны только разрешённые корни.</p>
+    <div id="files-wrap" class="hidden">
+      <table>
+        <thead><tr><th></th><th>Образец</th><th>Тип</th><th>Размер</th><th>Путь</th></tr></thead>
+        <tbody id="files"></tbody>
+      </table>
+      <div class="row">
+        <label>Бланк:
+          <select id="blank"><option value="">— нет —</option></select>
+        </label>
+        <button id="select-all" class="ghost">Выбрать все</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2. Обработка</h2>
+    <div class="grid">
+      <label>Рецепт
+        <select id="recipe">
+          <option value="classic_2026">classic_2026 — hough_lowess</option>
+          <option value="recommended_2026">recommended_2026 — composite + sigma(m)</option>
+        </select>
+      </label>
+      <label>Группа A (regex)
+        <input id="group-a" placeholder="SLB">
+      </label>
+      <label>Группа B (regex)
+        <input id="group-b" placeholder="SL\d">
+      </label>
+      <label>SN пиков
+        <input id="sn" type="number" step="0.5" value="6">
+      </label>
+      <label>Калибровочный SN
+        <input id="calib-sn" type="number" step="1" value="10">
+      </label>
+      <label>Макс. сдвиг, ppm
+        <input id="max-shift" type="number" step="0.5" value="5">
+      </label>
+      <label>Окно assign min, ppm
+        <input id="tol-min" type="number" step="0.05" value="0.5">
+      </label>
+      <label>Окно assign max, ppm
+        <input id="tol-max" type="number" step="0.05" value="1.0">
+      </label>
+    </div>
+    <div class="row">
+      <button id="start" class="primary">Запустить</button>
+      <span id="start-status" class="muted"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. Запуски</h2>
+    <table>
+      <thead><tr><th>ID</th><th>Статус</th><th>Прогресс</th><th>Рецепт</th><th>Создан</th><th>Формулы</th></tr></thead>
+      <tbody id="jobs"><tr><td colspan="6" class="muted">пока пусто</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="card hidden" id="result-card">
+    <div class="row between">
+      <h2>Результаты <span id="result-id" class="muted"></span></h2>
+      <a id="download" class="button" href="#">Скачать ZIP</a>
+    </div>
+    <div id="summary"></div>
+    <h3>QC</h3>
+    <div class="scroll"><table id="qc"></table></div>
+    <h3>Статистика</h3>
+    <div class="scroll"><table id="stats"></table></div>
+  </section>
+
+  <div id="error" class="error hidden"></div>
+</main>
+<footer class="muted">Локальный сервис. Файлы не покидают машину; обработка идёт в <code>web_runs/</code>.</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

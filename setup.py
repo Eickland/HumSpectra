@@ -5,7 +5,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setuptools.setup(
     name="HumSpectra",
-    version="0.8.1",
+    version="0.9.0",
     author="Kirill",
     author_email="mnbv21228@mail.ru",
     description="Обработка спектров уф и флуоресценции",
@@ -13,6 +13,10 @@ setuptools.setup(
     long_description_content_type="text/markdown",
     url="https://github.com/Eickland/Descriptor-calculation-functions-for-fluorescence-and-absorption-spectra-analyses.git",
     packages=setuptools.find_packages(),
+    package_data={
+        "HumSpectra.mass_spectra.pipeline.web": ["templates/*.html", "static/*"],
+    },
+    include_package_data=True,
     classifiers=[ 
         "Programming Language :: Python :: 3"
     ],
@@ -35,6 +39,9 @@ setuptools.setup(
         "frozendict",
         "plotly",
         "pyopenms",
-        "statsmodels"
+        "statsmodels",
+        "fastapi>=0.110",
+        "uvicorn>=0.27",
+        "jinja2>=3.1",
     ],
 )

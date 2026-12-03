@@ -4,6 +4,7 @@ import pytest
 from HumSpectra.mass_spectra.pipeline.core import Registry, RunConfig, StepConfig, resolve_config
 from HumSpectra.mass_spectra.pipeline.pipeline import run_spectrum
 from HumSpectra.mass_spectra.pipeline.recipes import CLASSIC_2026, RECOMMENDED_2026
+from HumSpectra.mass_spectra.pipeline.run import run_batch
 from HumSpectra.mass_spectra.pipeline.stages import load_catalog
 from HumSpectra.mass_spectra.pipeline.stages.runners import load_runners
 from synthetic_generator import generate
@@ -32,6 +33,17 @@ def _auto_config(registry):
     steps = tuple(StepConfig(stage="calibrate", algorithm="auto", params={})
                   if s.stage == "calibrate" else s for s in CLASSIC_2026.steps)
     return resolve_config(RunConfig(recipe="auto", steps=steps), registry)
+
+
+def test_run_batch_recommended(tmp_path):
+    pytest.importorskip("pyopenms")
+    synth = generate(SCENARIOS["cho_easy"])
+    src = tmp_path / "data" / "S1"; src.mkdir(parents=True)
+    synth.write_mzml(src / "S1.mzML")
+    res = run_batch(tmp_path / "data", tmp_path / "out", recipe="recommended_2026",
+                    provenance=False)
+    assert len(res["qc"]) == 1
+    assert res["qc"].iloc[0]["final_formulas"] > 0
 
 
 def test_recommended_recipe(registry, recommended_config):

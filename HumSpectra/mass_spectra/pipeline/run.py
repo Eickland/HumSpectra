@@ -71,9 +71,11 @@ def _default_registry():
     return _REGISTRY
 
 
-def _config_from_params(p: PipelineParams, reference: bool = False):
+def _config_from_params(p: PipelineParams, reference: bool = False,
+                        recipe: str = "classic_2026"):
     from .core.config import RunConfig, StepConfig, resolve_config
-    from .recipes import CLASSIC_2026
+    from .recipes import CLASSIC_2026, RECOMMENDED_2026
+    base = RECOMMENDED_2026 if recipe == "recommended_2026" else CLASSIC_2026
     overrides = {
         "peaks": {"sn": p.sn},
         "noise": {"window": p.noise_window},
@@ -85,18 +87,18 @@ def _config_from_params(p: PipelineParams, reference: bool = False):
         "cleanup.contaminants": {"remove_contaminants": p.remove_contaminants},
         "cleanup.polyether": {"remove_polyether": p.remove_polyether},
     }
-    steps = CLASSIC_2026.steps
+    steps = base.steps
     if reference:
         steps = tuple(
             StepConfig(stage="calibrate", algorithm="reference_offset", params={
                 "window_ppm": p.ref_window_ppm, "bin_ppm": p.ref_bin_ppm,
                 "select_ppm": p.ref_select_ppm, "min_common": p.ref_min_common})
             if s.stage == "calibrate" else s for s in steps)
-    else:
+    elif recipe != "recommended_2026":
         overrides["calibrate"] = {
             "calib_sn": p.calib_sn, "max_shift_ppm": p.max_shift_ppm,
             "max_slope_ppm_per_100da": p.max_slope, "periodic": p.periodic}
-    cfg = RunConfig(recipe=CLASSIC_2026.recipe, steps=steps, overrides=overrides)
+    cfg = RunConfig(recipe=base.recipe, steps=steps, overrides=overrides)
     return resolve_config(cfg, _default_registry())
 
 
@@ -106,11 +108,11 @@ def process_spectrum(path, params: Optional[PipelineParams] = None, blank_formul
                      tic_per_scan: Optional[float] = None, load_model: Optional[dict] = None,
                      use_baf_tic: bool = False,
                      project_id: Optional[str] = None, experiment_id: Optional[str] = None,
-                     sample_id: Optional[str] = None):
-    """Новый пайплайн (classic_2026); `reference` — калибровка по эталонной пробе."""
+                     sample_id: Optional[str] = None, recipe: str = "classic_2026"):
+    """Новый пайплайн; `reference` — калибровка по эталонной пробе."""
     p = params or PipelineParams()
     from .pipeline import run_spectrum
-    cfg = _config_from_params(p, reference=reference is not None)
+    cfg = _config_from_params(p, reference=reference is not None, recipe=recipe)
     out = run_spectrum(
         str(path), cfg, _default_registry(), db=db, name=name,
         blank_formulas=blank_formulas, run_id=run_id,
@@ -173,15 +175,17 @@ def _resolve(path, raw_dir: Path, exe: str) -> Path:
 
 
 def _job(args):
-    path, name, params, blank_set = args
-    return process_spectrum(path, params, blank_set, name=name, return_recorder=True)
+    path, name, params, blank_set, recipe = args
+    return process_spectrum(path, params, blank_set, name=name,
+                            return_recorder=True, recipe=recipe)
 
 
 def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=None,
               blank_reference=None,
               groups: Union[None, Dict[str, str], Callable[[str], str]] = None,
               exclude: Iterable[str] = (), msconvert: str = "msconvert", jobs: int = 1,
-              overwrite: bool = False, provenance: bool = True) -> Dict[str, pd.DataFrame]:
+              overwrite: bool = False, provenance: bool = True,
+              recipe: str = "classic_2026") -> Dict[str, pd.DataFrame]:
     """Обработка серии и сводные таблицы (peaks/, formulas/, qc/, provenance.sqlite)."""
     p = params or PipelineParams()
     out = Path(out_dir)
@@ -223,7 +227,7 @@ def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=No
         (out / "qc" / "BLANK.json").write_text(
             json.dumps(bqc, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
 
-    todo = [(path, nm, p, blank_set) for nm, path in sorted(resolved.items())
+    todo = [(path, nm, p, blank_set, recipe) for nm, path in sorted(resolved.items())
             if overwrite or not (out / "qc" / f"{nm}.json").exists()]
     if jobs > 1 and len(todo) > 1:
         import multiprocessing as mp
@@ -233,7 +237,7 @@ def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=No
             results = list(ex.map(_job, todo))
     else:
         results = [_job(t) for t in todo]
-    for (path, nm, _, _), (T, F, qc, rec) in zip(todo, results):
+    for (path, nm, _, _, _), (T, F, qc, rec) in zip(todo, results):
         if prov is not None:
             prov.record(rec)
             prov.finish_run(rec.run.run_id, "ok")

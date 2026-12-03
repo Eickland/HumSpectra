@@ -74,6 +74,15 @@ def cmd_dataset_replay(args) -> int:
     return 0 if report["n_diff"] == 0 else 1
 
 
+def cmd_web(args) -> int:
+    import uvicorn
+    from .web import create_app
+    app = create_app(allowed_roots=args.root, work_dir=args.work_dir)
+    print(f"HumSpectra web: http://{args.host}:{args.port}")
+    uvicorn.run(app, host=args.host, port=args.port)
+    return 0
+
+
 def cmd_paper(args) -> int:
     from pathlib import Path
     import pandas as pd
@@ -161,6 +170,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--title"); p.add_argument("--project")
     p.add_argument("--db"); p.add_argument("--run")
     p.set_defaults(func=cmd_paper)
+
+    p = sub.add_parser("web", help="локальный браузерный интерфейс")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--root", action="append", default=[], metavar="ПАПКА")
+    p.add_argument("--work-dir", default=None)
+    p.set_defaults(func=cmd_web)
 
     args = ap.parse_args(argv)
     return int(args.func(args))
