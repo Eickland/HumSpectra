@@ -138,3 +138,21 @@ def test_convert_helpers(tmp_path):
     (tmp_path / "SN_5" / "B" / "B.mzML").write_text("x")
     found = sorted(p.name for p in find_inputs(tmp_path))
     assert found == ["A.d", "B.mzML"]
+
+
+def test_run_batch_custom_pipeline(tmp_path):
+    pytest.importorskip("pyopenms")
+    from HumSpectra.mass_spectra.pipeline.core.config import StepConfig
+    from HumSpectra.mass_spectra.pipeline.run import _config_from_params
+    mz, I, F, truth = make_spectrum(seed=8, n_formulas=250)
+    d = tmp_path / "data" / "S1"
+    d.mkdir(parents=True)
+    write_mzml(d / "S1.mzML", mz, I)
+    base = _config_from_params(PipelineParams())
+    steps = [StepConfig(stage=step.stage, algorithm=step.algorithm, params=step.params)
+             for step in base.steps]
+    steps = [StepConfig(stage="calibrate", algorithm="composite", params={})
+             if step.stage == "calibrate" else step for step in steps]
+    res = run_batch(d, tmp_path / "out", steps=steps, provenance=False)
+    assert (tmp_path / "out" / "summary_qc.csv").exists()
+    assert len(res["qc"]) == 1

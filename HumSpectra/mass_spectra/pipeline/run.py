@@ -102,17 +102,38 @@ def _config_from_params(p: PipelineParams, reference: bool = False,
     return resolve_config(cfg, _default_registry())
 
 
+def _config_from_steps(steps: Sequence, params: PipelineParams, reference: bool = False):
+    """Собрать конфиг из явного списка шагов (пользовательский pipeline)."""
+    from .core.config import RunConfig, StepConfig, resolve_config
+    chosen = tuple(steps)
+    if reference:
+        chosen = tuple(
+            StepConfig(stage="calibrate", algorithm="reference_offset", params={
+                "window_ppm": params.ref_window_ppm, "bin_ppm": params.ref_bin_ppm,
+                "select_ppm": params.ref_select_ppm, "min_common": params.ref_min_common})
+            if step.stage == "calibrate" else step for step in chosen)
+    return resolve_config(RunConfig(recipe="custom", steps=chosen), _default_registry())
+
+
 def process_spectrum(path, params: Optional[PipelineParams] = None, blank_formulas: Optional[set] = None,
                      reference: Optional[Tuple] = None, name: Optional[str] = None,
                      db=None, run_id: Optional[str] = None, return_recorder: bool = False,
                      tic_per_scan: Optional[float] = None, load_model: Optional[dict] = None,
                      use_baf_tic: bool = False,
                      project_id: Optional[str] = None, experiment_id: Optional[str] = None,
-                     sample_id: Optional[str] = None, recipe: str = "classic_2026"):
-    """Новый пайплайн; `reference` — калибровка по эталонной пробе."""
+                     sample_id: Optional[str] = None, recipe: str = "classic_2026",
+                     steps: Optional[Sequence] = None):
+    """Новый пайплайн; `reference` — калибровка по эталонной пробе.
+
+    steps — явный список шагов StepConfig (пользовательский pipeline); если задан,
+    параметры PipelineParams для выбора алгоритмов не используются.
+    """
     p = params or PipelineParams()
     from .pipeline import run_spectrum
-    cfg = _config_from_params(p, reference=reference is not None, recipe=recipe)
+    if steps is not None:
+        cfg = _config_from_steps(steps, p, reference=reference is not None)
+    else:
+        cfg = _config_from_params(p, reference=reference is not None, recipe=recipe)
     out = run_spectrum(
         str(path), cfg, _default_registry(), db=db, name=name,
         blank_formulas=blank_formulas, run_id=run_id,
@@ -131,7 +152,8 @@ def process_spectrum(path, params: Optional[PipelineParams] = None, blank_formul
     return (T, F, qc, rec) if return_recorder else (T, F, qc)
 
 
-def process_blank(blank_path, reference_path, params: Optional[PipelineParams] = None):
+def process_blank(blank_path, reference_path, params: Optional[PipelineParams] = None,
+                  steps: Optional[Sequence] = None):
     """Бланк: калибровка по эталонной пробе того же дня + сдвиг по общим пикам."""
     p = params or PipelineParams()
     mz, I, _ = read_profile(reference_path)
@@ -144,7 +166,7 @@ def process_blank(blank_path, reference_path, params: Optional[PipelineParams] =
     bp = PipelineParams(**{**asdict(p), "remove_blank": False,
                            "remove_contaminants": False, "remove_polyether": False})
     T, _, qc = process_spectrum(blank_path, bp,
-                                reference=(rpk["mz"].to_numpy(), rmodel))
+                                reference=(rpk["mz"].to_numpy(), rmodel), steps=steps)
     qc.update(reference_sample=str(reference_path), reference_calibration=rrep)
     qc["quality"] = "blank"
     formulas = set(T.loc[T["assigned"] & ~T["duplicate_formula"], "formula"])
@@ -162,12 +184,12 @@ def _group_of(name: str, groups) -> str:
     return groups(name)
 
 
-def _resolve(path, raw_dir: Path, exe: Optional[str]) -> Path:
+def _resolve(path, raw_dir: Path, exe: Optional[str], **convert_kwargs) -> Path:
     path = Path(path)
     if path.suffix.lower() == ".mzml":
         return path
     if path.suffix.lower() in RAW_SUFFIXES:
-        return convert_to_mzml(path, raw_dir, exe=exe)
+        return convert_to_mzml(path, raw_dir, exe=exe, **convert_kwargs)
     cands = sorted(path.rglob("*.mzML")) if path.is_dir() else []
     if cands:
         return cands[0]
@@ -187,9 +209,9 @@ def _msconvert_info(paths: Iterable[Path], exe: Optional[str]) -> Optional[dict]
 
 
 def _job(args):
-    path, name, params, blank_set, recipe = args
+    path, name, params, blank_set, recipe, steps = args
     return process_spectrum(path, params, blank_set, name=name,
-                            return_recorder=True, recipe=recipe)
+                            return_recorder=True, recipe=recipe, steps=steps)
 
 
 def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=None,
@@ -197,13 +219,26 @@ def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=No
               groups: Union[None, Dict[str, str], Callable[[str], str]] = None,
               exclude: Iterable[str] = (), msconvert: Optional[str] = None, jobs: int = 1,
               overwrite: bool = False, provenance: bool = True,
-              recipe: str = "classic_2026") -> Dict[str, pd.DataFrame]:
+              recipe: str = "classic_2026", steps: Optional[Sequence] = None) -> Dict[str, pd.DataFrame]:
     """Обработка серии и сводные таблицы (peaks/, formulas/, qc/, provenance.sqlite).
 
     msconvert=None — автопоиск программы (pipeline.tools.resolve_msconvert); явный путь
-    используется как есть и должен существовать.
+    используется как есть и должен существовать. steps — явный список шагов StepConfig
+    (пользовательский pipeline); None — recipe + PipelineParams.
     """
     p = params or PipelineParams()
+    steps = tuple(steps) if steps is not None else None
+    convert_kwargs: Dict[str, object] = {}
+    if steps:
+        convert_step = next((step for step in steps if step.stage == "convert"), None)
+        if convert_step is not None:
+            convert_params = dict(convert_step.params)
+            exe_from_step = convert_params.pop("exe", None)
+            if not msconvert and exe_from_step:
+                msconvert = str(exe_from_step)
+            if "timeout_s" in convert_params:
+                convert_params["timeout"] = convert_params.pop("timeout_s")
+            convert_kwargs = convert_params
     out = Path(out_dir)
     for d in ("peaks", "formulas", "qc", "mzml"):
         (out / d).mkdir(parents=True, exist_ok=True)
@@ -225,12 +260,13 @@ def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=No
         if stem in names:
             warnings.warn(f"{stem}: несколько файлов, второй назван {nm}")
         names[nm] = x
-    resolved = {nm: _resolve(x, out / "mzml", msconvert) for nm, x in names.items()}
+    resolved = {nm: _resolve(x, out / "mzml", msconvert, **convert_kwargs)
+                for nm, x in names.items()}
     convert_info = _msconvert_info(names.values(), msconvert)
 
     blank_set = None
     if blank_path is not None:
-        bmz = _resolve(blank_path, out / "mzml", msconvert)
+        bmz = _resolve(blank_path, out / "mzml", msconvert, **convert_kwargs)
         if blank_reference is None:
             same = [v for k, v in sorted(resolved.items())
                     if Path(names[k]).parent.parent == blank_path.parent.parent
@@ -238,7 +274,7 @@ def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=No
             blank_reference = same[0] if same else next(iter(sorted(resolved.values())))
         elif blank_reference in resolved:
             blank_reference = resolved[blank_reference]
-        bT, blank_set, bqc = process_blank(bmz, blank_reference, p)
+        bT, blank_set, bqc = process_blank(bmz, blank_reference, p, steps=steps)
         if convert_info:
             bqc["msconvert"] = convert_info
         bT.to_csv(out / "peaks" / "BLANK.csv", index=False)
@@ -246,7 +282,7 @@ def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=No
         (out / "qc" / "BLANK.json").write_text(
             json.dumps(bqc, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
 
-    todo = [(path, nm, p, blank_set, recipe) for nm, path in sorted(resolved.items())
+    todo = [(path, nm, p, blank_set, recipe, steps) for nm, path in sorted(resolved.items())
             if overwrite or not (out / "qc" / f"{nm}.json").exists()]
     if jobs > 1 and len(todo) > 1:
         import multiprocessing as mp
@@ -256,7 +292,7 @@ def run_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=No
             results = list(ex.map(_job, todo))
     else:
         results = [_job(t) for t in todo]
-    for (path, nm, _, _, _), (T, F, qc, rec) in zip(todo, results):
+    for (path, nm, _, _, _, _), (T, F, qc, rec) in zip(todo, results):
         if prov is not None:
             prov.record(rec)
             prov.finish_run(rec.run.run_id, "ok")

@@ -3,6 +3,9 @@ let scanned = [];
 let selectedJob = null;
 let browsePath = null;
 let browseParent = null;
+let pipelineActive = false;
+let pipelineDraft = null;
+let pipelineMeta = null;
 
 function esc(v) {
   return String(v ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -67,7 +70,9 @@ async function saveMsconvert(value) {
 
 function closeBrowser() {
   $("browser").classList.add("hidden");
-  document.body.classList.remove("modal-open");
+  if ($("pipeline-modal").classList.contains("hidden")) {
+    document.body.classList.remove("modal-open");
+  }
 }
 
 function setBrowseStatus(text) {
@@ -164,6 +169,405 @@ async function openBrowser() {
   $("browser-close").focus();
 }
 
+const PARAM_LABELS = {
+  sn: "SN пиков", noise_window: "Окно шума, Да", window: "Окно, Да", min_points: "Мин. точек",
+  calib_sn: "Калибровочный SN", n_strong: "Сильных пиков", max_shift_ppm: "Макс. сдвиг, ppm",
+  max_slope_ppm_per_100da: "Наклон, ppm/100 Да", periodic: "Периодика",
+  period_range: "Диапазон периода", tolerances: "Допуски", min_calibrants: "Мин. калибрантов",
+  sigma_k: "σ, k", tol_min: "Окно мин, ppm", tol_max: "Окно макс, ppm", tol_ppm: "Окно, ppm (фикс.)",
+  ppm: "Изотопы, ppm", ratio_min: "Отн. мин.", ratio_max: "Отн. макс.", visible_sn: "Видимый SN",
+  fatty_acids: "Жирные кислоты C", hc_range: "H/C диапазон", oc_max: "O/C макс.", o_min: "O мин.",
+  remove_blank: "Убирать бланк", remove_contaminants: "Убирать загрязнители",
+  remove_polyether: "Убирать полиэфиры", elements: "Элементы (JSON)", sign: "Знак иона",
+  ms_level: "MS уровень", use_pyopenms: "pyopenms", exe: "msconvert.exe",
+  ms_levels: "MS уровни", extra_filters: "Доп. фильтры", timeout_s: "Таймаут, с",
+  overwrite: "Перезаписывать", max_delta_da: "Макс. Δm, Да", max_neighbors: "Соседей",
+  strong_sn: "SN сильных", tol_mda: "Допуск, мДа", tol_rel: "Допуск отн.",
+  bin_width_da: "Ширина бина, Да", min_pairs: "Мин. пар", min_bin_pairs: "Мин. пар в бине",
+  min_recurrence: "Мин. повтор.", fit: "Модель", fragment_set: "Набор фрагментов",
+  custom_diffs: "Свои разности (JSON)", fragments_file: "Файл фрагментов",
+  load_a: "Load a", load_b: "Load b", load_ref: "Load ref", load_ppm: "Load, ppm",
+  sigma_bins: "Бины σ", use_sigma_curve: "σ(m)", cho_min: "Мин. CHO",
+  hough: "Hough/LOWESS", composite: "Composite", mass_diff: "Mass diff",
+  window_ppm: "Окно, ppm", bin_ppm: "Бин, ppm", select_ppm: "Отбор, ppm", min_common: "Мин. общих",
+};
+
+const STEP_PARAM_KEYS = {
+  "cleanup.contaminants": ["remove_contaminants", "fatty_acids"],
+  "cleanup.polyether": ["remove_polyether"],
+  "cleanup.blank": ["remove_blank"],
+  "cleanup.filters": ["hc_range", "oc_max", "o_min"],
+};
+
+function cloneJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function schemaAt(schema, root) {
+  if (!schema) return {};
+  if (schema.$ref) {
+    const name = schema.$ref.split("/").pop();
+    return (root && root.$defs && root.$defs[name]) || {};
+  }
+  return schema;
+}
+
+function nonNullSchemas(schema, root) {
+  return (schema.anyOf || []).map(item => schemaAt(item, root)).filter(item => item.type !== "null");
+}
+
+function schemaDefault(schema, root) {
+  const s = schemaAt(schema, root);
+  if (Object.prototype.hasOwnProperty.call(s, "default")) return cloneJson(s.default);
+  if (s.anyOf) {
+    const variants = nonNullSchemas(s, root);
+    return variants.length ? schemaDefault(variants[0], root) : null;
+  }
+  if (s.type === "object") {
+    if (s.properties) {
+      const out = {};
+      Object.entries(s.properties).forEach(([key, sub]) => { out[key] = schemaDefault(sub, root); });
+      return out;
+    }
+    return {};
+  }
+  if (s.type === "array") {
+    if (s.prefixItems) return s.prefixItems.map(sub => schemaDefault(sub, root));
+    return [];
+  }
+  if (s.type === "boolean") return false;
+  if (s.type === "integer" || s.type === "number") return 0;
+  if (s.type === "string") return "";
+  return null;
+}
+
+function fieldBox(title) {
+  const box = document.createElement("div");
+  box.className = "param-field";
+  const label = document.createElement("span");
+  label.textContent = title;
+  box.appendChild(label);
+  return box;
+}
+
+function jsonArea(value, onChange) {
+  const area = document.createElement("textarea");
+  area.className = "json";
+  area.value = JSON.stringify(value ?? {}, null, 1);
+  area.onchange = () => {
+    try {
+      onChange(JSON.parse(area.value));
+      area.classList.remove("invalid");
+      area.title = "";
+    } catch (e) {
+      area.classList.add("invalid");
+      area.title = "Некорректный JSON";
+    }
+  };
+  return area;
+}
+
+function primitiveControl(schema, root, value, onChange, nullable) {
+  const s = schemaAt(schema, root);
+  if (Array.isArray(s.enum)) {
+    const select = document.createElement("select");
+    s.enum.forEach(item => {
+      const option = document.createElement("option");
+      option.value = String(item);
+      option.textContent = String(item);
+      select.appendChild(option);
+    });
+    select.value = String(value);
+    select.onchange = () => onChange(select.value);
+    return select;
+  }
+  if (s.type === "boolean") {
+    if (nullable) {
+      const select = document.createElement("select");
+      [["", "авто"], ["true", "да"], ["false", "нет"]].forEach(([key, label]) => {
+        const option = document.createElement("option");
+        option.value = key;
+        option.textContent = label;
+        select.appendChild(option);
+      });
+      select.value = value === true ? "true" : value === false ? "false" : "";
+      select.onchange = () => onChange(select.value === "" ? null : select.value === "true");
+      return select;
+    }
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = !!value;
+    checkbox.onchange = () => onChange(checkbox.checked);
+    return checkbox;
+  }
+  if (s.type === "number" || s.type === "integer") {
+    const input = document.createElement("input");
+    input.type = "number";
+    input.step = s.type === "integer" ? "1" : "any";
+    if (typeof s.minimum === "number") input.min = s.minimum;
+    if (typeof s.exclusiveMinimum === "number") input.min = s.exclusiveMinimum;
+    if (typeof s.maximum === "number") input.max = s.maximum;
+    input.value = value ?? "";
+    input.oninput = () => {
+      if (input.value === "") {
+        if (nullable) onChange(null);
+        return;
+      }
+      const number = Number(input.value);
+      if (Number.isFinite(number) && (s.type !== "integer" || Number.isInteger(number))) {
+        onChange(number);
+        input.classList.remove("invalid");
+      } else {
+        input.classList.add("invalid");
+      }
+    };
+    return input;
+  }
+  const input = document.createElement("input");
+  input.type = "text";
+  input.value = value ?? "";
+  input.oninput = () => onChange(input.value === "" && nullable ? null : input.value);
+  return input;
+}
+
+function arrayControl(schema, root, value, onChange) {
+  const s = schemaAt(schema, root);
+  if (Array.isArray(s.prefixItems)) {
+    const row = document.createElement("div");
+    row.className = "array-row";
+    let current = Array.isArray(value) ? value.slice() : [];
+    s.prefixItems.forEach((sub, index) => {
+      const control = primitiveControl(sub, root, current[index], item => {
+        current[index] = item;
+        onChange(current.slice());
+      }, false);
+      row.appendChild(control);
+    });
+    return row;
+  }
+  const item = s.items ? schemaAt(s.items, root) : null;
+  if (item && ["number", "integer", "string"].includes(item.type)) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.value = Array.isArray(value) ? value.join(", ") : "";
+    input.oninput = () => {
+      const parts = input.value.split(",").map(x => x.trim()).filter(Boolean);
+      const parsed = parts.map(x => item.type === "string" ? x : Number(x));
+      if (parsed.every(x => item.type === "string" || Number.isFinite(x))) {
+        onChange(parsed);
+        input.classList.remove("invalid");
+      } else {
+        input.classList.add("invalid");
+      }
+    };
+    return input;
+  }
+  return jsonArea(value, onChange);
+}
+
+function renderField(key, rawSchema, root, values) {
+  const schema = schemaAt(rawSchema, root);
+  const box = fieldBox(PARAM_LABELS[key] || schema.title || key);
+  let value = values[key];
+  if (value === undefined) {
+    value = schemaDefault(rawSchema, root);
+    values[key] = value;
+  }
+  if (Array.isArray(schema.anyOf)) {
+    const variants = nonNullSchemas(schema, root);
+    const raw = (schema.anyOf || []).find(item => schemaAt(item, root).type !== "null");
+    if (variants.length === 1 && raw && ["number", "integer", "string", "boolean"].includes(variants[0].type)) {
+      box.appendChild(primitiveControl(raw, root, value, next => { values[key] = next; }, true));
+      return box;
+    }
+    box.appendChild(jsonArea(value, next => { values[key] = next; }));
+    return box;
+  }
+  if (schema.type === "object") {
+    if (schema.properties) {
+      box.classList.add("wide");
+      if (!values[key] || typeof values[key] !== "object" || Array.isArray(values[key])) {
+        values[key] = {};
+      }
+      const nested = document.createElement("div");
+      nested.className = "param-grid nested";
+      Object.entries(schema.properties).forEach(([childKey, childSchema]) => {
+        nested.appendChild(renderField(childKey, childSchema, root, values[key]));
+      });
+      box.appendChild(nested);
+      return box;
+    }
+    box.classList.add("wide");
+    box.appendChild(jsonArea(value, next => { values[key] = next; }));
+    return box;
+  }
+  if (schema.type === "array") {
+    box.appendChild(arrayControl(rawSchema, root, value, next => { values[key] = next; }));
+    return box;
+  }
+  box.appendChild(primitiveControl(rawSchema, root, value, next => { values[key] = next; }, false));
+  return box;
+}
+
+function renderParams(container, schema, values, keys) {
+  const s = schemaAt(schema, schema);
+  const entries = Object.entries(s.properties || {})
+    .filter(([key]) => !keys || keys.includes(key));
+  if (!entries.length) {
+    const empty = document.createElement("span");
+    empty.className = "muted";
+    empty.textContent = "без параметров";
+    container.appendChild(empty);
+    return;
+  }
+  entries.forEach(([key, sub]) => {
+    container.appendChild(renderField(key, sub, schema, values));
+  });
+}
+
+function renderPipeline() {
+  const box = $("pipeline-steps");
+  const opened = [...box.querySelectorAll("details")].map(item => item.open);
+  box.innerHTML = "";
+  pipelineMeta.forEach((meta, index) => {
+    const draft = pipelineDraft[index];
+    const option = meta.options.find(item => item.id === draft.algorithm) || meta.options[0];
+    const details = document.createElement("details");
+    details.className = "step";
+    details.open = !!opened[index];
+    const summary = document.createElement("summary");
+    const title = document.createElement("span");
+    title.className = "step-title";
+    title.textContent = `${index + 1}. ${meta.title}`;
+    summary.appendChild(title);
+    if (meta.options.length > 1) {
+      const select = document.createElement("select");
+      meta.options.forEach(item => {
+        const opt = document.createElement("option");
+        opt.value = item.id;
+        opt.textContent = item.id;
+        select.appendChild(opt);
+      });
+      select.value = draft.algorithm;
+      select.onclick = event => event.stopPropagation();
+      select.onchange = () => {
+        const chosen = meta.options.find(item => item.id === select.value);
+        draft.algorithm = select.value;
+        draft.params = schemaDefault(chosen.params_schema, chosen.params_schema);
+        renderPipeline();
+      };
+      summary.appendChild(select);
+    } else {
+      const code = document.createElement("code");
+      code.textContent = draft.algorithm;
+      summary.appendChild(code);
+    }
+    details.appendChild(summary);
+    const body = document.createElement("div");
+    body.className = "step-body";
+    if (option.description) {
+      const description = document.createElement("p");
+      description.className = "muted";
+      description.textContent = option.description;
+      body.appendChild(description);
+    }
+    const grid = document.createElement("div");
+    grid.className = "param-grid";
+    renderParams(grid, option.params_schema, draft.params,
+      STEP_PARAM_KEYS[`${draft.stage}.${draft.algorithm}`]);
+    body.appendChild(grid);
+    details.appendChild(body);
+    box.appendChild(details);
+  });
+}
+
+function collectDraftSteps() {
+  return pipelineDraft.map(step => ({stage: step.stage, algorithm: step.algorithm,
+                                     params: step.params}));
+}
+
+function pipelineBody(steps) {
+  const body = {recipe: $("recipe").value, params: collectParams()};
+  if (steps) body.steps = steps;
+  return body;
+}
+
+function setPipelineMode(active) {
+  pipelineActive = active;
+  $("pipeline-badge").classList.toggle("hidden", !active);
+  $("recipe").disabled = active;
+  ["sn", "calib-sn", "max-shift", "tol-min", "tol-max"].forEach(id => {
+    $(id).disabled = active;
+  });
+  $("pipeline-mode").textContent = active ? "параметры задаются в конструкторе" : "";
+}
+
+function closePipeline() {
+  $("pipeline-modal").classList.add("hidden");
+  if ($("browser").classList.contains("hidden")) {
+    document.body.classList.remove("modal-open");
+  }
+}
+
+function showPipelineError(message) {
+  const box = $("pipeline-error");
+  box.textContent = message || "";
+  box.classList.toggle("hidden", !message);
+}
+
+async function openPipeline() {
+  showError("");
+  showPipelineError("");
+  $("pipeline-modal").classList.remove("hidden");
+  document.body.classList.add("modal-open");
+  $("pipeline-status").textContent = "загрузка…";
+  $("pipeline-steps").innerHTML = "";
+  const steps = pipelineActive && pipelineDraft ? collectDraftSteps() : null;
+  try {
+    const data = await api("/api/pipeline", {
+      method: "POST", body: JSON.stringify(pipelineBody(steps))
+    });
+    pipelineMeta = data.steps;
+    pipelineDraft = data.steps.map(step => ({
+      stage: step.stage, algorithm: step.algorithm, params: cloneJson(step.params)
+    }));
+    renderPipeline();
+    $("pipeline-status").textContent = pipelineActive
+      ? "свой pipeline" : `на основе ${data.recipe}`;
+  } catch (e) {
+    showError(e.message);
+    closePipeline();
+  }
+  $("pipeline-close").focus();
+}
+
+async function applyPipeline() {
+  $("pipeline-status").textContent = "проверка…";
+  showPipelineError("");
+  try {
+    const data = await api("/api/pipeline", {
+      method: "POST", body: JSON.stringify(pipelineBody(collectDraftSteps()))
+    });
+    pipelineMeta = data.steps;
+    pipelineDraft = data.steps.map(step => ({
+      stage: step.stage, algorithm: step.algorithm, params: cloneJson(step.params)
+    }));
+    setPipelineMode(true);
+    closePipeline();
+    showError("");
+  } catch (e) {
+    showPipelineError(e.message);
+    $("pipeline-status").textContent = "ошибка — проверьте параметры";
+  }
+}
+
+function resetPipeline() {
+  pipelineDraft = null;
+  pipelineMeta = null;
+  setPipelineMode(false);
+  closePipeline();
+}
+
 async function scan() {
   showError("");
   const path = $("path").value.trim();
@@ -202,10 +606,7 @@ function selectedPaths() {
     .map(cb => scanned[Number(cb.dataset.i)]?.path).filter(Boolean);
 }
 
-async function startJob() {
-  showError("");
-  const inputs = selectedPaths();
-  if (!inputs.length) return showError("Выберите хотя бы один спектр.");
+function collectParams() {
   const params = {};
   const add = (id, key) => {
     const v = $(id).value.trim();
@@ -213,6 +614,14 @@ async function startJob() {
   };
   add("sn", "sn"); add("calib-sn", "calib_sn"); add("max-shift", "max_shift_ppm");
   add("tol-min", "tol_min"); add("tol-max", "tol_max");
+  return params;
+}
+
+async function startJob() {
+  showError("");
+  const inputs = selectedPaths();
+  if (!inputs.length) return showError("Выберите хотя бы один спектр.");
+  const params = collectParams();
   const a = $("group-a").value.trim(), b = $("group-b").value.trim();
   const groups = a && b ? {"A": a, "B": b} : null;
   $("start").disabled = true;
@@ -220,7 +629,8 @@ async function startJob() {
   try {
     const job = await api("/api/jobs", {method: "POST", body: JSON.stringify({
       inputs, blank: $("blank").value || null, recipe: $("recipe").value,
-      groups, params, msconvert: $("job-msconvert").value.trim() || null
+      groups, params, msconvert: $("job-msconvert").value.trim() || null,
+      pipeline: pipelineActive && pipelineDraft ? collectDraftSteps() : null
     })});
     $("start-status").textContent = "Job " + job.job_id;
     selectedJob = job.job_id;
@@ -243,10 +653,11 @@ async function refreshJobs() {
     jobs.forEach(j => {
       const tr = document.createElement("tr");
       const cls = j.status === "running" ? "running" : (j.status === "done" ? "done" : (j.status === "error" ? "error" : ""));
+      const label = j.pipeline ? "custom" : j.recipe;
       tr.innerHTML = `<td><code>${esc(j.job_id)}</code></td>
         <td><span class="badge ${cls}">${esc(j.status)}</span></td>
         <td><progress max="100" value="${j.progress}"></progress> ${j.progress}%</td>
-        <td>${esc(j.recipe)}</td><td class="muted">${esc(j.created)}</td>
+        <td>${esc(label)}</td><td class="muted">${esc(j.created)}</td>
         <td>${j.summary?.n_spectra ?? ""}</td>`;
       tr.onclick = () => showResults(j.job_id);
       tb.appendChild(tr);
@@ -271,7 +682,7 @@ async function showResults(id) {
     $("result-id").textContent = "· " + id;
     $("download").href = `/api/jobs/${id}/download`;
     const j = r.job || {};
-    $("summary").innerHTML = `<p><b>Статус:</b> ${esc(j.status)} · <b>Pipeline:</b> ${esc(j.recipe)} ·
+    $("summary").innerHTML = `<p><b>Статус:</b> ${esc(j.status)} · <b>Pipeline:</b> ${esc(j.pipeline ? "custom" : j.recipe)} ·
       <b>Спектров:</b> ${esc(j.summary?.n_spectra ?? "—")} · <b>Папка:</b> <code>${esc(j.out_dir)}</code></p>`;
     const qcCols = ["sample", "quality", "final_formulas", "assigned", "iso13C",
                     "calib_n", "calib_rms_ppm", "sigma_strong_ppm", "assign_tol_ppm"];
@@ -298,8 +709,17 @@ $("browser-choose").onclick = () => {
 $("browser").addEventListener("click", e => {
   if (e.target === $("browser")) closeBrowser();
 });
+$("pipeline-edit").onclick = openPipeline;
+$("pipeline-close").onclick = closePipeline;
+$("pipeline-reset").onclick = resetPipeline;
+$("pipeline-apply").onclick = applyPipeline;
+$("pipeline-modal").addEventListener("click", e => {
+  if (e.target === $("pipeline-modal")) closePipeline();
+});
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && !$("browser").classList.contains("hidden")) closeBrowser();
+  if (e.key !== "Escape") return;
+  if (!$("pipeline-modal").classList.contains("hidden")) closePipeline();
+  else if (!$("browser").classList.contains("hidden")) closeBrowser();
 });
 $("msconvert-save").onclick = () => saveMsconvert($("msconvert-path").value.trim() || null);
 $("msconvert-clear").onclick = () => { $("msconvert-path").value = ""; saveMsconvert(null); };

@@ -33,6 +33,7 @@ def test_index(client):
     assert r.status_code == 200
     assert "HumSpectra" in r.text
     assert "Pipeline" in r.text
+    assert "pipeline-edit" in r.text
     assert "Рецепт" not in r.text
 
 
@@ -130,6 +131,8 @@ def test_existing_jobs_restored_from_disk(tmp_path):
         "job_id": "abc123", "inputs": [], "blank": None, "recipe": "classic_2026",
         "groups": None, "out_dir": str(out), "params": {}, "status": "done",
         "progress": 100, "message": "готово", "created": "2026-12-03T14:10:20",
+        "pipeline": [{"stage": "peaks", "algorithm": "local_max_parabola",
+                      "params": {"sn": 6.0}, "enabled": True}],
         "summary": {"n_spectra": 1},
     }), encoding="utf-8")
     (out / "summary_qc.csv").write_text("sample,group,calib_n\nA,,3\n", encoding="utf-8")
@@ -137,6 +140,7 @@ def test_existing_jobs_restored_from_disk(tmp_path):
     c = TestClient(app)
     jobs = c.get("/api/jobs").json()
     assert [job["job_id"] for job in jobs] == ["abc123"]
+    assert jobs[0]["pipeline"][0]["stage"] == "peaks"
     r = c.get("/api/jobs/abc123/results")
     assert r.status_code == 200
     qc = r.json()["qc"]
@@ -147,6 +151,49 @@ def test_existing_jobs_restored_from_disk(tmp_path):
     assert archive.status_code == 200
     assert "zip" in archive.headers["content-type"]
     assert "summary_qc.csv" in zipfile.ZipFile(io.BytesIO(archive.content)).namelist()
+
+
+def test_pipeline_seed(client):
+    c, _ = client
+    r = c.post("/api/pipeline", json={"recipe": "classic_2026", "params": {"sn": 7}})
+    assert r.status_code == 200
+    steps = r.json()["steps"]
+    assert len(steps) == 13
+    peaks = next(step for step in steps if step["stage"] == "peaks")
+    assert peaks["params"]["sn"] == 7
+    calibrate = next(step for step in steps if step["stage"] == "calibrate")
+    ids = {option["id"] for option in calibrate["options"]}
+    assert ids == {"auto", "composite", "hough_lowess", "mass_diff"}
+
+
+def test_pipeline_custom_validation(client):
+    c, _ = client
+    seed = c.post("/api/pipeline", json={"recipe": "classic_2026"}).json()
+    steps = [{"stage": step["stage"], "algorithm": step["algorithm"],
+              "params": step["params"]} for step in seed["steps"]]
+    for step in steps:
+        if step["stage"] == "calibrate":
+            step["algorithm"] = "composite"
+            step["params"] = {}
+    r = c.post("/api/pipeline", json={"recipe": "classic_2026", "steps": steps})
+    assert r.status_code == 200
+    calibrate = next(step for step in r.json()["steps"] if step["stage"] == "calibrate")
+    assert calibrate["algorithm"] == "composite"
+    assert calibrate["params"]["load_a"] == 0.0
+
+    without_blank = [step for step in steps
+                     if not (step["stage"] == "cleanup" and step["algorithm"] == "blank")]
+    assert c.post("/api/pipeline", json={"recipe": "classic_2026",
+                                         "steps": without_blank}).status_code == 422
+
+
+def test_job_bad_pipeline_rejected(client):
+    c, root = client
+    r = c.post("/api/jobs", json={"inputs": [str(root / "S1.mzML")],
+                                  "pipeline": [{"stage": "peaks",
+                                                "algorithm": "local_max_parabola"}]})
+    assert r.status_code == 422
+    assert "pipeline" in r.json()["detail"]
 
 
 def test_zip_excludes_spectra(tmp_path):

@@ -28,7 +28,9 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 
 from .. import settings
-from ..run import PipelineParams, _default_registry, run_batch
+from ..core.config import ConfigError, RunConfig, StepConfig, resolve_config
+from ..core.registry import RegistryError
+from ..run import PipelineParams, _config_from_params, _default_registry, run_batch
 from ..tools import MsconvertNotFound, describe_msconvert, resolve_msconvert
 
 _HERE = Path(__file__).resolve().parent
@@ -94,6 +96,13 @@ class SettingsRequest(BaseModel):
     msconvert: Optional[str] = None
 
 
+class PipelineStep(BaseModel):
+    stage: str
+    algorithm: str
+    params: Dict[str, Any] = Field(default_factory=dict)
+    enabled: bool = True
+
+
 class JobRequest(BaseModel):
     inputs: List[str] = Field(min_length=1)
     blank: Optional[str] = None
@@ -102,6 +111,95 @@ class JobRequest(BaseModel):
     params: Optional[Dict[str, Any]] = None
     out_dir: Optional[str] = None
     msconvert: Optional[str] = None
+    pipeline: Optional[List[PipelineStep]] = None
+
+
+class PipelineRequest(BaseModel):
+    recipe: str = "classic_2026"
+    params: Optional[Dict[str, Any]] = None
+    steps: Optional[List[PipelineStep]] = None
+
+
+_STEP_TITLES = {
+    ("convert", "msconvert_profile"): "Конвертация",
+    ("read", "mzml_profile"): "Чтение mzML",
+    ("noise", "local_robust"): "Шум",
+    ("peaks", "local_max_parabola"): "Пики",
+    ("library", "brutto_rules"): "Библиотека формул",
+    ("calibrate", "hough_lowess"): "Калибровка",
+    ("calibrate", "composite"): "Калибровка",
+    ("calibrate", "mass_diff"): "Калибровка",
+    ("calibrate", "auto"): "Калибровка",
+    ("assign", "nearest"): "Приписывание формул",
+    ("isotopes", "delta_mass"): "Изотопологи",
+    ("cleanup", "contaminants"): "Загрязнители ESI(−)",
+    ("cleanup", "polyether"): "Полиэфирные ряды",
+    ("cleanup", "blank"): "Формулы бланка",
+    ("cleanup", "filters"): "Фильтры H/C и O/C",
+    ("descriptors", "formula_metrics"): "Дескрипторы",
+}
+
+_PIPELINE_REQUIRED_STAGES = {"convert", "read", "noise", "peaks", "library",
+                             "calibrate", "assign", "isotopes", "descriptors"}
+_PIPELINE_REQUIRED_CLEANUP = {"contaminants", "polyether", "blank", "filters"}
+
+
+def _step_title(stage: str, algorithm: str) -> str:
+    return _STEP_TITLES.get((stage, algorithm), f"{stage}.{algorithm}")
+
+
+def _pipeline_options(card):
+    """Альтернативы алгоритма для шага: калибровка — все, остальные — только свой."""
+    registry = _default_registry()
+    if card.stage == "calibrate":
+        cards = [c for c in registry.list("calibrate") if c.id != "reference_offset"]
+    else:
+        cards = [card]
+    return [{"id": c.id, "version": c.version, "description": c.description,
+             "params_schema": c.params_schema()} for c in cards]
+
+
+def _validated_pipeline(steps_in: List[PipelineStep]) -> List[Dict[str, Any]]:
+    """Проверить пользовательский pipeline и вернуть шаги с полными параметрами."""
+    if not steps_in:
+        raise ValueError("pipeline пуст")
+    config_steps = []
+    for item in steps_in:
+        if not item.enabled:
+            raise ValueError(f"pipeline: шаг {item.stage}.{item.algorithm} нельзя отключить")
+        if item.stage == "calibrate" and item.algorithm == "reference_offset":
+            raise ValueError("pipeline: reference_offset доступен только для бланка")
+        config_steps.append(
+            StepConfig(stage=item.stage, algorithm=item.algorithm,
+                       params=item.params, enabled=item.enabled)
+        )
+    present = {(step.stage, step.algorithm) for step in config_steps}
+    missing = _PIPELINE_REQUIRED_STAGES - {step.stage for step in config_steps}
+    if missing:
+        raise ValueError(f"pipeline: нет обязательных стадий: {', '.join(sorted(missing))}")
+    for algorithm in _PIPELINE_REQUIRED_CLEANUP:
+        if ("cleanup", algorithm) not in present:
+            raise ValueError(f"pipeline: нет обязательного шага cleanup.{algorithm}")
+    resolved = resolve_config(RunConfig(recipe="custom", steps=tuple(config_steps)),
+                              _default_registry())
+    return [{"stage": step.stage, "algorithm": step.algorithm, "version": step.version,
+             "params": step.params, "enabled": step.enabled} for step in resolved.steps]
+
+
+def _pipeline_view(recipe: str, steps: List[Dict[str, Any]]) -> Dict[str, Any]:
+    registry = _default_registry()
+    items = []
+    for step in steps:
+        card = registry.get(step["stage"], step["algorithm"], step.get("version"))
+        items.append({
+            "stage": step["stage"],
+            "algorithm": step["algorithm"],
+            "title": _step_title(step["stage"], step["algorithm"]),
+            "description": card.description,
+            "params": step["params"],
+            "options": _pipeline_options(card),
+        })
+    return {"recipe": recipe, "steps": items}
 
 
 @dataclass
@@ -113,6 +211,7 @@ class Job:
     groups: Optional[Dict[str, str]]
     out_dir: str
     params: Dict[str, Any]
+    pipeline: Optional[List[Dict[str, Any]]] = None
     msconvert: Optional[str] = None
     status: str = "queued"       # queued | running | done | error | cancelled
     progress: int = 0
@@ -125,9 +224,10 @@ class Job:
     def to_dict(self) -> Dict[str, Any]:
         return {"job_id": self.job_id, "inputs": self.inputs, "blank": self.blank,
                 "recipe": self.recipe, "groups": self.groups, "out_dir": self.out_dir,
-                "params": self.params, "msconvert": self.msconvert, "status": self.status,
-                "progress": self.progress, "message": self.message, "error": self.error,
-                "created": self.created, "finished": self.finished, "summary": self.summary}
+                "params": self.params, "pipeline": self.pipeline, "msconvert": self.msconvert,
+                "status": self.status, "progress": self.progress, "message": self.message,
+                "error": self.error, "created": self.created, "finished": self.finished,
+                "summary": self.summary}
 
 
 def _roots(values: Optional[List[str]]) -> List[Path]:
@@ -171,11 +271,12 @@ def _run_job(job: Job, roots: List[Path], work: Path) -> None:
     job.message = "подготовка"
     try:
         params = _pick_params(job.params)
+        steps = tuple(StepConfig(**item) for item in job.pipeline) if job.pipeline else None
         job.progress = 10
         job.message = "обработка спектров"
         res = run_batch(job.inputs, job.out_dir, params=params, blank=job.blank,
                         groups=job.groups, recipe=job.recipe, jobs=1, provenance=True,
-                        msconvert=job.msconvert)
+                        msconvert=job.msconvert, steps=steps)
         qc = res.get("qc")
         job.progress = 95
         job.message = "сводка"
@@ -215,6 +316,7 @@ def _load_jobs(work: Path) -> Dict[str, Job]:
                 groups=data.get("groups"),
                 out_dir=str(data.get("out_dir") or path.parent),
                 params=data.get("params") or {},
+                pipeline=data.get("pipeline"),
                 msconvert=data.get("msconvert"),
                 status=data.get("status") or "done",
                 progress=int(data.get("progress") or 0),
@@ -322,6 +424,25 @@ def create_app(allowed_roots: Optional[List[str]] = None,
                 "root": str(root) if root else None,
                 "roots": [str(r) for r in roots], "dirs": dirs}
 
+    @app.post("/api/pipeline")
+    def pipeline(req: PipelineRequest):
+        if req.recipe not in ("classic_2026", "recommended_2026"):
+            raise HTTPException(422, "unknown recipe")
+        p = _pick_params(req.params)
+        if req.steps is not None:
+            try:
+                steps = _validated_pipeline(req.steps)
+            except (ConfigError, RegistryError, ValueError) as exc:
+                raise HTTPException(422, str(exc))
+            recipe = "custom"
+        else:
+            cfg = _config_from_params(p, recipe=req.recipe)
+            steps = [{"stage": step.stage, "algorithm": step.algorithm,
+                      "version": step.version, "params": step.params, "enabled": step.enabled}
+                     for step in cfg.steps]
+            recipe = req.recipe
+        return _pipeline_view(recipe, steps)
+
     @app.post("/api/scan")
     def scan(req: ScanRequest):
         from ..convert import find_inputs
@@ -348,6 +469,12 @@ def create_app(allowed_roots: Optional[List[str]] = None,
         inputs = [str(_safe(x, roots)) for x in req.inputs]
         blank = str(_safe(req.blank, roots)) if req.blank else None
         params = _pick_params(req.params)
+        pipeline = None
+        if req.pipeline is not None:
+            try:
+                pipeline = _validated_pipeline(req.pipeline)
+            except (ConfigError, RegistryError, ValueError) as exc:
+                raise HTTPException(422, str(exc))
         job_msconvert = server_msconvert
         value = (req.msconvert or "").strip()
         if value:
@@ -361,7 +488,7 @@ def create_app(allowed_roots: Optional[List[str]] = None,
         out_dir.mkdir(parents=True, exist_ok=True)
         job = Job(job_id=job_id, inputs=inputs, blank=blank, recipe=req.recipe,
                   groups=req.groups, out_dir=str(out_dir), msconvert=job_msconvert,
-                  params={k: v for k, v in (req.params or {}).items()})
+                  pipeline=pipeline, params={k: v for k, v in (req.params or {}).items()})
         with lock:
             jobs[job_id] = job
         threading.Thread(target=_run_job, args=(job, roots, work), daemon=True).start()

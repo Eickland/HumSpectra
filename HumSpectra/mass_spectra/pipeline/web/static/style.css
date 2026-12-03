@@ -75,6 +75,38 @@ body.modal-open { overflow: hidden; }
 .dir .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dir.muted { cursor: default; }
 .dir.muted:hover { background: #fff; }
+.pipeline-card { width: min(980px, 100%); }
+.pipeline-steps {
+  overflow: auto; max-height: 62vh; display: flex; flex-direction: column;
+  gap: 8px; padding-right: 4px;
+}
+.step { border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.step > summary {
+  display: flex; align-items: center; gap: 10px; padding: 9px 11px; cursor: pointer;
+}
+.step-title { flex: 1; font-size: 13px; }
+.step summary select { max-width: 200px; }
+.step-body { padding: 0 11px 11px; border-top: 1px solid var(--line); }
+.step-body .muted { margin: 8px 0; font-size: 12px; }
+.param-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px 12px; margin-top: 8px;
+}
+.param-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.param-field.wide { grid-column: 1 / -1; }
+.param-field input, .param-field select, .param-field textarea { width: 100%; min-width: 0; }
+.param-field input[type=checkbox] { width: auto; min-width: 0; }
+.param-field input[type=text] { min-width: 0; }
+.param-field fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 0; }
+.param-field legend { font-size: 11px; color: var(--muted); padding: 0 4px; }
+.param-field textarea.json {
+  min-height: 88px; font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+}
+.param-field .invalid, .param-field input.invalid { border-color: var(--bad); outline: 2px solid #f0c9c2; }
+.param-grid.nested { margin-top: 4px; }
+.array-row { display: flex; gap: 4px; }
+.array-row input { flex: 1; }
+.badge.custom { background: #dcefe8; color: #1f5545; }
 .muted { color: var(--muted); }
 #msconvert-status.ok { color: var(--accent-2); }
 #msconvert-status.bad { color: var(--bad); }

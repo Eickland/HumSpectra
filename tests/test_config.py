@@ -111,3 +111,16 @@ def test_resolved_json_roundtrip(reg):
     r = resolve_config(CLASSIC_2026, reg)
     restored = type(r).model_validate_json(r.model_dump_json())
     assert restored.config_hash == r.config_hash
+
+
+def test_config_from_explicit_steps():
+    from HumSpectra.mass_spectra.pipeline.run import PipelineParams, _config_from_params, _config_from_steps
+    base = _config_from_params(PipelineParams(), recipe="classic_2026")
+    steps = [StepConfig(stage=step.stage, algorithm=step.algorithm, params=step.params)
+             for step in base.steps]
+    steps = [StepConfig(stage="calibrate", algorithm="composite", params={})
+             if step.stage == "calibrate" else step for step in steps]
+    custom = _config_from_steps(steps, PipelineParams())
+    calibrate = custom.step("calibrate", "composite")
+    assert calibrate.params["load_a"] == 0.0
+    assert custom.config_hash != base.config_hash

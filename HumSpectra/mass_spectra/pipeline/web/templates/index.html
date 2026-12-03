@@ -84,6 +84,11 @@
       </label>
     </div>
     <div class="row">
+      <button id="pipeline-edit" class="ghost" type="button">Конструктор pipeline…</button>
+      <span id="pipeline-badge" class="badge hidden">свой pipeline</span>
+      <span id="pipeline-mode" class="muted"></span>
+    </div>
+    <div class="row">
       <label style="flex:1 1 520px">msconvert только для этого запуска
         <input id="job-msconvert" type="text" placeholder="пусто — авто или сохранённая настройка" spellcheck="false">
       </label>
@@ -130,6 +135,25 @@
         <div class="row">
           <button id="browser-up" class="ghost" type="button">Вверх</button>
           <button id="browser-choose" class="primary" type="button">Выбрать эту папку</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="pipeline-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pipeline-title">
+    <div class="modal-card pipeline-card">
+      <div class="row between">
+        <h2 id="pipeline-title">Конструктор pipeline</h2>
+        <button id="pipeline-close" class="ghost" type="button">Закрыть</button>
+      </div>
+      <p class="muted">Стадии выполняются по порядку. Для калибровки можно выбрать алгоритм; параметры задаются у каждого шага.</p>
+      <div id="pipeline-steps" class="pipeline-steps"></div>
+      <div id="pipeline-error" class="error hidden"></div>
+      <div class="row between">
+        <span id="pipeline-status" class="muted"></span>
+        <div class="row">
+          <button id="pipeline-reset" class="ghost" type="button">Сбросить</button>
+          <button id="pipeline-apply" class="primary" type="button">Применить</button>
         </div>
       </div>
     </div>
