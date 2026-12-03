@@ -5,7 +5,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setuptools.setup(
     name="HumSpectra",
-    version="0.9.0",
+    version="0.9.1",
     author="Kirill",
     author_email="mnbv21228@mail.ru",
     description="Обработка спектров уф и флуоресценции",
@@ -15,6 +15,8 @@ setuptools.setup(
     packages=setuptools.find_packages(),
     package_data={
         "HumSpectra.mass_spectra.pipeline.web": ["templates/*.html", "static/*"],
+        "HumSpectra.mass_spectra.pipeline.db": ["schema.sql", "migrations/*.sql"],
+        "HumSpectra.mass_spectra.brutto": ["element_table.csv"],
     },
     include_package_data=True,
     classifiers=[ 
