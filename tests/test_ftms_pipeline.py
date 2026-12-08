@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -126,6 +128,48 @@ def test_run_batch_end_to_end(tmp_path):
     assert Q.quality == "good" and Q.assign_tol_ppm == 0.5
 
 
+def test_blank_params_from_steps_use_step_values():
+    """Бланк калибруется по шагам своего pipeline, а не по пресету боковой панели."""
+    from HumSpectra.mass_spectra.pipeline.core.config import StepConfig
+    from HumSpectra.mass_spectra.pipeline.run import _blank_params_from_steps
+
+    steps = [
+        StepConfig(stage="noise", algorithm="local_robust",
+                   params={"window": 30.0, "min_points": 100}),
+        StepConfig(stage="peaks", algorithm="local_max_parabola", params={"sn": 4.0}),
+        StepConfig(stage="calibrate", algorithm="composite",
+                   params={"hough": {"calib_sn": 12.0, "max_shift_ppm": 7.5,
+                                     "max_slope_ppm_per_100da": 1.5, "periodic": False}}),
+    ]
+    p = _blank_params_from_steps(steps)
+    assert (p.sn, p.calib_sn, p.max_shift_ppm, p.max_slope, p.noise_window) == \
+        (4.0, 12.0, 7.5, 1.5, 30.0)
+    assert p.periodic is False
+
+    plain = [
+        {"stage": "peaks", "algorithm": "local_max_parabola", "params": {"sn": 8.5}},
+        {"stage": "calibrate", "algorithm": "hough_lowess",
+         "params": {"calib_sn": 20.0, "max_shift_ppm": 3.0}},
+    ]
+    q = _blank_params_from_steps(plain)
+    assert (q.sn, q.calib_sn, q.max_shift_ppm) == (8.5, 20.0, 3.0)
+
+
+def test_recommended_preset_applies_to_nested_hough():
+    """Пресет SN/сдвига действует и для composite-калибровки recommended_2026."""
+    from HumSpectra.mass_spectra.pipeline.run import _config_from_params
+
+    cfg = _config_from_params(
+        PipelineParams(calib_sn=20.0, max_shift_ppm=9.0, max_slope=1.0, periodic=False),
+        recipe="recommended_2026")
+    step = cfg.step("calibrate", "composite")
+    hough = step.params["hough"]
+    assert (hough["calib_sn"], hough["max_shift_ppm"],
+            hough["max_slope_ppm_per_100da"], hough["periodic"]) == (20.0, 9.0, 1.0, False)
+    assert step.params["load_ppm"] == 0.0          # остальные настройки composite сохранены
+    assert step.params["use_sigma_curve"] is True
+
+
 def test_convert_helpers(tmp_path):
     from HumSpectra.mass_spectra.pipeline import find_inputs, msconvert_args
     a = msconvert_args("x.d", "out")
@@ -156,3 +200,6 @@ def test_run_batch_custom_pipeline(tmp_path):
     res = run_batch(d, tmp_path / "out", steps=steps, provenance=False)
     assert (tmp_path / "out" / "summary_qc.csv").exists()
     assert len(res["qc"]) == 1
+    qc = json.loads((tmp_path / "out" / "qc" / "S1.json").read_text(encoding="utf-8"))
+    assert qc["params"]["recipe"] == "custom"      # в qc — шаги, а не пресет боковой панели
+    assert qc["params"]["steps"]

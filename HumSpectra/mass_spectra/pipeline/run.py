@@ -8,9 +8,9 @@ from __future__ import annotations
 import json
 import re
 import warnings
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Dict, Iterable, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, Optional, Sequence, Tuple, Union
 
 import pandas as pd
 
@@ -36,6 +36,7 @@ class PipelineParams:
     tol_sigma: float = 3.0
     tol_min: float = 0.5
     tol_max: float = 1.0
+    charge_max: int = 1
     hc_range: Tuple[float, float] = (0.3, 2.0)
     oc_max: float = 1.0
     o_min: int = 1
@@ -58,15 +59,57 @@ def _params_for_qc(p: PipelineParams) -> dict:
     return {k: v for k, v in d.items() if not k.startswith("ref_")}
 
 
+def _step_value(step, name: str, default=None):
+    """Поле шага: StepConfig/ResolvedStep или обычный dict."""
+    if isinstance(step, dict):
+        return step.get(name, default)
+    return getattr(step, name, default)
+
+
+def _blank_params_from_steps(steps: Optional[Sequence], base: Optional[PipelineParams] = None
+                             ) -> PipelineParams:
+    """Параметры эталонной калибровки бланка из шагов своего pipeline.
+
+    Бланк калибруется по пробе того же дня вне стадий (``process_blank``), поэтому
+    SN пиков, порог калибровки, максимальный сдвиг и окно шума берутся из шагов
+    ``peaks``/``noise``/``calibrate``, а не из пресета боковой панели.
+    """
+    p = base or PipelineParams()
+    values: Dict[str, Any] = {}
+    for step in steps or ():
+        stage = _step_value(step, "stage")
+        params = _step_value(step, "params") or {}
+        algorithm = _step_value(step, "algorithm")
+        if stage == "peaks" and "sn" in params:
+            values["sn"] = params["sn"]
+        elif stage == "noise" and "window" in params:
+            values["noise_window"] = params["window"]
+        elif stage == "calibrate":
+            sub = params
+            if algorithm == "composite":
+                sub = params.get("hough") or {}
+            for src, dst in (("calib_sn", "calib_sn"),
+                             ("max_shift_ppm", "max_shift_ppm"),
+                             ("max_slope_ppm_per_100da", "max_slope"),
+                             ("periodic", "periodic")):
+                if src in sub:
+                    values[dst] = sub[src]
+    return replace(p, **values) if values else p
+
+
 def _default_registry():
     global _REGISTRY
     if _REGISTRY is None:
         from .core.registry import Registry
         from .stages import load_catalog
+        from .stages.nom_catalog import load_nom_catalog
+        from .stages.nom_runners import load_nom_runners
         from .stages.runners import load_runners
         reg = Registry()
         load_catalog(reg)
         load_runners(reg)
+        load_nom_catalog(reg)
+        load_nom_runners(reg)
         _REGISTRY = reg
     return _REGISTRY
 
@@ -74,13 +117,55 @@ def _default_registry():
 def _config_from_params(p: PipelineParams, reference: bool = False,
                         recipe: str = "classic_2026"):
     from .core.config import RunConfig, StepConfig, resolve_config
-    from .recipes import CLASSIC_2026, RECOMMENDED_2026
+    from .recipes import (
+        CLASSIC_2026, CLASSIC_NOMCAL_2026, CLASSIC_TMDS_2026, CLASSIC_TMDS_AUTO_2026,
+        PEAKS_TABLE_2026, PEAKS_TABLE_NOMCAL_2026, PEAKS_TABLE_NOM_2026,
+        PEAKS_TABLE_TMDS_2026, PEAKS_TABLE_TMDS_AUTO_2026, RECOMMENDED_2026,
+    )
+    _TMDS_RECIPES = {
+        "classic_tmds_2026": CLASSIC_TMDS_2026,
+        "classic_tmds_auto_2026": CLASSIC_TMDS_AUTO_2026,
+        "peaks_table_tmds_2026": PEAKS_TABLE_TMDS_2026,
+        "peaks_table_tmds_auto_2026": PEAKS_TABLE_TMDS_AUTO_2026,
+    }
+    if recipe in _TMDS_RECIPES:
+        # у TMDS-рецептов своя структура assign/параметров; пресет не применяем
+        return resolve_config(_TMDS_RECIPES[recipe], _default_registry())
+    _TABLE_RECIPES = ("peaks_table_2026", "peaks_table_nom_2026", "peaks_table_nomcal_2026")
+    if recipe in _TABLE_RECIPES or recipe == "classic_nomcal_2026":
+        if reference:
+            raise ValueError(f"reference-калибровка не поддерживается для {recipe}")
+        overrides = {
+            "library": {"elements": p.elements, "sign": p.sign},
+            "assign": {"sigma_k": p.tol_sigma, "tol_min": p.tol_min, "tol_max": p.tol_max,
+                       "charge_max": p.charge_max},
+            "cleanup": {"fatty_acids": p.fatty_acids, "hc_range": p.hc_range,
+                        "oc_max": p.oc_max, "o_min": p.o_min},
+            "cleanup.blank": {"remove_blank": p.remove_blank},
+            "cleanup.contaminants": {"remove_contaminants": p.remove_contaminants},
+            "cleanup.polyether": {"remove_polyether": p.remove_polyether},
+        }
+        if recipe == "classic_nomcal_2026":
+            base = CLASSIC_NOMCAL_2026
+            overrides.update({"peaks": {"sn": p.sn, "noise_window": p.noise_window},
+                              "noise": {"window": p.noise_window}})
+        elif recipe == "peaks_table_nomcal_2026":
+            base = PEAKS_TABLE_NOMCAL_2026
+        else:
+            # у NOM-калибровки свои параметры (method/ppm/...), PipelineParams к ней не применяем
+            overrides["calibrate"] = {
+                "calib_sn": p.calib_sn, "max_shift_ppm": p.max_shift_ppm,
+                "max_slope_ppm_per_100da": p.max_slope, "periodic": p.periodic}
+            base = PEAKS_TABLE_NOM_2026 if recipe == "peaks_table_nom_2026" else PEAKS_TABLE_2026
+        cfg = RunConfig(recipe=recipe, steps=base.steps, overrides=overrides)
+        return resolve_config(cfg, _default_registry())
     base = RECOMMENDED_2026 if recipe == "recommended_2026" else CLASSIC_2026
     overrides = {
         "peaks": {"sn": p.sn},
         "noise": {"window": p.noise_window},
         "library": {"elements": p.elements, "sign": p.sign},
-        "assign": {"sigma_k": p.tol_sigma, "tol_min": p.tol_min, "tol_max": p.tol_max},
+        "assign": {"sigma_k": p.tol_sigma, "tol_min": p.tol_min, "tol_max": p.tol_max,
+                   "charge_max": p.charge_max},
         "cleanup": {"fatty_acids": p.fatty_acids, "hc_range": p.hc_range,
                     "oc_max": p.oc_max, "o_min": p.o_min},
         "cleanup.blank": {"remove_blank": p.remove_blank},
@@ -94,7 +179,13 @@ def _config_from_params(p: PipelineParams, reference: bool = False,
                 "window_ppm": p.ref_window_ppm, "bin_ppm": p.ref_bin_ppm,
                 "select_ppm": p.ref_select_ppm, "min_common": p.ref_min_common})
             if s.stage == "calibrate" else s for s in steps)
-    elif recipe != "recommended_2026":
+    elif recipe == "recommended_2026":
+        # У composite калибровочные параметры вложены в hough: без этого
+        # пресет SN/сдвига молча не действовал бы для recommended_2026.
+        overrides["calibrate"] = {"hough": {
+            "calib_sn": p.calib_sn, "max_shift_ppm": p.max_shift_ppm,
+            "max_slope_ppm_per_100da": p.max_slope, "periodic": p.periodic}}
+    else:
         overrides["calibrate"] = {
             "calib_sn": p.calib_sn, "max_shift_ppm": p.max_shift_ppm,
             "max_slope_ppm_per_100da": p.max_slope, "periodic": p.periodic}
@@ -137,7 +228,7 @@ def process_spectrum(path, params: Optional[PipelineParams] = None, blank_formul
     out = run_spectrum(
         str(path), cfg, _default_registry(), db=db, name=name,
         blank_formulas=blank_formulas, run_id=run_id,
-        params_override=_params_for_qc(p), poor_sigma=p.poor_sigma_ppm,
+        params_override=_params_for_qc(p) if steps is None else None, poor_sigma=p.poor_sigma_ppm,
         return_recorder=return_recorder, tic_per_scan=tic_per_scan,
         use_baf_tic=use_baf_tic, load_model=load_model,
         reference_mz=None if reference is None else reference[0],
@@ -156,6 +247,8 @@ def process_blank(blank_path, reference_path, params: Optional[PipelineParams] =
                   steps: Optional[Sequence] = None):
     """Бланк: калибровка по эталонной пробе того же дня + сдвиг по общим пикам."""
     p = params or PipelineParams()
+    if steps:
+        p = _blank_params_from_steps(steps, p)
     mz, I, _ = read_profile(reference_path)
     noise, _, _ = local_noise(mz, I, p.noise_window)
     rpk = pick_peaks(mz, I, noise, sn=p.sn)
@@ -173,6 +266,108 @@ def process_blank(blank_path, reference_path, params: Optional[PipelineParams] =
     return T, formulas, qc
 
 
+def _table_config(params: Optional[PipelineParams] = None, steps=None, config=None,
+                  recipe: str = "peaks_table_2026"):
+    """Конфиг для пайплайна «таблица пиков»: явный config / steps / recipe."""
+    from .core.config import RunConfig, resolve_config
+    if config is not None:
+        return config
+    if steps is not None:
+        return resolve_config(RunConfig(recipe="custom", steps=tuple(steps)),
+                              _default_registry())
+    return _config_from_params(params or PipelineParams(), recipe=recipe)
+
+
+def process_table_blank(blank_path, params: Optional[PipelineParams] = None, steps=None,
+                        config=None, recipe: str = "peaks_table_2026"):
+    """Бланк для табличного входа: те же стадии, формулы бланка для cleanup.blank."""
+    from .pipeline import run_spectrum
+    cfg = _table_config(params, steps, config, recipe)
+    T, _, qc = run_spectrum(str(blank_path), cfg, _default_registry(),
+                            name=Path(blank_path).stem, quality_override="blank")
+    mask = (T["assigned"] if "assigned" in T
+            else pd.Series(True, index=T.index))
+    if "duplicate_formula" in T.columns:
+        mask = mask & ~T["duplicate_formula"]
+    formulas = set(T.loc[mask.fillna(False), "formula"])
+    qc["quality"] = "blank"
+    return T, formulas, qc
+
+
+def run_table_batch(inputs, out_dir, params: Optional[PipelineParams] = None, blank=None,
+                    groups=None, provenance: bool = True, steps=None, config=None,
+                    overwrite: bool = False, recipe: str = "peaks_table_2026",
+                    registry=None) -> Dict[str, pd.DataFrame]:
+    """Серия табличных спектров (CSV/TXT/TSV/XLSX/XLS) без convert/read/peaks.
+
+    Аналог :func:`run_batch` для табличных рецептов (``peaks_table_2026``,
+    ``peaks_table_nom_2026``, ``peaks_table_nomcal_2026``): пишет ``peaks/``,
+    ``formulas/``, ``qc/``, ``blank_formulas.csv`` и сводки ``summarize``.
+    ``config``/``steps`` позволяют передать свой pipeline.
+    """
+    from .db import ProvenanceDB
+    from .pipeline import run_spectrum
+    from .tables import TABLE_SUFFIXES, is_table
+
+    p = params or PipelineParams()
+    cfg = _table_config(p, steps, config, recipe)
+    reg = registry or _default_registry()
+    out = Path(out_dir)
+    for d in ("peaks", "formulas", "qc"):
+        (out / d).mkdir(parents=True, exist_ok=True)
+
+    if isinstance(inputs, (list, tuple)):
+        files = [Path(x) for x in inputs]
+    else:
+        files = [Path(x) for x in find_inputs(inputs, include_tables=True)]
+    if not files:
+        raise FileNotFoundError(f"нет табличных спектров: {inputs}")
+    bad = [x for x in files if not is_table(x)]
+    if bad:
+        raise ValueError(f"{bad[0]}: ожидается таблица {', '.join(TABLE_SUFFIXES)}; "
+                         f"mzML/.d обрабатывайте classic_2026")
+
+    prov = ProvenanceDB(str(out / "provenance.sqlite")) if provenance else None
+    blank_path = Path(blank) if blank is not None else None
+
+    names: Dict[str, Path] = {}
+    for x in files:
+        if blank_path is not None and x.stem == blank_path.stem:
+            continue
+        nm = x.stem
+        if nm in names:
+            nm = f"{x.stem}__{x.parent.name}"
+        names[nm] = x
+
+    blank_set = None
+    if blank_path is not None:
+        bT, blank_set, bqc = process_table_blank(blank_path, p, steps=steps, config=cfg,
+                                                 recipe=recipe)
+        bT.to_csv(out / "peaks" / "BLANK.csv", index=False)
+        pd.DataFrame({"formula": sorted(blank_set)}).to_csv(out / "blank_formulas.csv",
+                                                            index=False)
+        (out / "qc" / "BLANK.json").write_text(
+            json.dumps(bqc, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
+
+    todo = [(nm, x) for nm, x in sorted(names.items())
+            if overwrite or not (out / "qc" / f"{nm}.json").exists()]
+    for nm, x in todo:
+        T, F, qc, rec = run_spectrum(str(x), cfg, reg, blank_formulas=blank_set,
+                                     name=nm, return_recorder=True)
+        if prov is not None:
+            prov.record(rec)
+            prov.finish_run(rec.run.run_id, "ok")
+            qc["provenance"] = rec.provenance_block()
+        T.insert(0, "sample", nm)
+        T.to_csv(out / "peaks" / f"{nm}.csv", index=False)
+        F.to_csv(out / "formulas" / f"{nm}.csv", index=False)
+        (out / "qc" / f"{nm}.json").write_text(
+            json.dumps(qc, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
+    if prov is not None:
+        prov.close()
+    return summarize(out, groups, names=list(names))
+
+
 def _group_of(name: str, groups) -> str:
     if groups is None:
         return ""
@@ -185,7 +380,14 @@ def _group_of(name: str, groups) -> str:
 
 
 def _resolve(path, raw_dir: Path, exe: Optional[str], **convert_kwargs) -> Path:
+    from .tables import TABLE_SUFFIXES
+
     path = Path(path)
+    if path.suffix.lower() in TABLE_SUFFIXES:
+        raise ValueError(
+            f"{path}: это табличный спектр (уже извлечённые пики). Классический "
+            f"run_batch работает с mzML/.d; используйте "
+            f"run_nom_spectrum/run_nom_batch (pipeline.nomspectra.run).")
     if path.suffix.lower() == ".mzml":
         return path
     if path.suffix.lower() in RAW_SUFFIXES:

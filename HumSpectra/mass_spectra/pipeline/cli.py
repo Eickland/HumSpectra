@@ -14,6 +14,61 @@ def _registry():
     return _default_registry()
 
 
+def cmd_table_run(args) -> int:
+    """Пайплайн peaks_table_2026: серия CSV/TXT/TSV/XLSX/XLS без mzML."""
+    from .run import run_table_batch
+    groups = dict(g.split("=", 1) for g in args.group) if args.group else None
+    res = run_table_batch(args.inputs, args.out, blank=args.blank, groups=groups,
+                          provenance=not args.no_provenance, overwrite=args.overwrite,
+                          recipe=args.recipe)
+    print(f"spectra: {len(res['qc'])}; quality: "
+          f"{res['qc']['quality'].value_counts().to_dict() if len(res['qc']) else {}}")
+    print(f"results: {args.out}")
+    return 0
+
+
+def cmd_nom_run(args) -> int:
+    """NOMspectra-пайплайн для одного файла таблицы пиков."""
+    from .core.config import resolve_config
+    from .nomspectra.run import run_nom_spectrum
+    from .recipes import NOMSPECTRA_2026, NOMSPECTRA_RECAL_2026, NOMSPECTRA_TMDS_2026
+
+    recipes = {
+        "nomspectra_2026": NOMSPECTRA_2026,
+        "nomspectra_tmds_2026": NOMSPECTRA_TMDS_2026,
+        "nomspectra_recal_2026": NOMSPECTRA_RECAL_2026,
+    }
+    cfg = resolve_config(recipes[args.recipe], _registry())
+    T, F, qc = run_nom_spectrum(args.input, cfg, _registry(), name=args.name,
+                                export_dir=args.out)
+    print(f"sample: {qc['sample']}; peaks: {qc['peaks']}; assigned: {qc['assigned']}; "
+          f"quality: {qc['quality']}; steps: {len(qc['provenance']['steps'])}")
+    print(f"results: {args.out}")
+    return 0
+
+
+def cmd_nom_batch(args) -> int:
+    """NOMspectra-пайплайн для папки таблиц пиков + сводные таблицы."""
+    from .core.config import resolve_config
+    from .nomspectra.run import run_nom_batch
+    from .recipes import NOMSPECTRA_2026, NOMSPECTRA_RECAL_2026, NOMSPECTRA_TMDS_2026
+
+    recipes = {
+        "nomspectra_2026": NOMSPECTRA_2026,
+        "nomspectra_tmds_2026": NOMSPECTRA_TMDS_2026,
+        "nomspectra_recal_2026": NOMSPECTRA_RECAL_2026,
+    }
+    cfg = resolve_config(recipes[args.recipe], _registry())
+    res = run_nom_batch(args.inputs, args.out, cfg, _registry(),
+                        similarity_mode=None if args.similarity == "none" else args.similarity,
+                        provenance=not args.no_provenance, overwrite=args.overwrite)
+    qc = res["qc"]
+    print(f"spectra: {len(qc)}; assigned: {int(qc['assigned'].sum()) if len(qc) else 0}; "
+          f"quality: {qc['quality'].value_counts().to_dict() if len(qc) else {}}")
+    print(f"results: {args.out}")
+    return 0
+
+
 def cmd_describe(args) -> int:
     cards = _registry().describe(args.stage)
     if args.json:
@@ -210,6 +265,35 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--db", required=True); p.add_argument("--run", required=True)
     p.add_argument("--new-run")
     p.set_defaults(func=cmd_dataset_replay)
+
+    _NOM_RECIPES = ["nomspectra_2026", "nomspectra_tmds_2026", "nomspectra_recal_2026"]
+    p = sub.add_parser("run-table", help="таблица пиков (CSV/TXT/TSV/XLSX/XLS) → формулы")
+    p.add_argument("inputs"); p.add_argument("out")
+    p.add_argument("--recipe", default="peaks_table_2026",
+                   choices=["peaks_table_2026", "peaks_table_nom_2026",
+                            "peaks_table_nomcal_2026", "peaks_table_tmds_2026",
+                            "peaks_table_tmds_auto_2026"])
+    p.add_argument("--blank", help="таблица бланка (формулы вычитаются)")
+    p.add_argument("--group", action="append", default=[], metavar="ИМЯ=REGEX")
+    p.add_argument("--no-provenance", action="store_true")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=cmd_table_run)
+
+    p = sub.add_parser("nom-run", help="NOMspectra: таблица пиков → формулы/дескрипторы")
+    p.add_argument("input", help="CSV/TXT с колонками mass,intensity")
+    p.add_argument("out", help="папка результатов (peaks/, formulas/, qc/, рисунки)")
+    p.add_argument("--recipe", default="nomspectra_2026", choices=_NOM_RECIPES)
+    p.add_argument("--name", default=None)
+    p.set_defaults(func=cmd_nom_run)
+
+    p = sub.add_parser("nom-batch", help="NOMspectra: папка таблиц пиков + сводки")
+    p.add_argument("inputs"); p.add_argument("out")
+    p.add_argument("--recipe", default="nomspectra_2026", choices=_NOM_RECIPES)
+    p.add_argument("--similarity", default="cosine",
+                   choices=["cosine", "tanimoto", "jaccard", "none"])
+    p.add_argument("--no-provenance", action="store_true")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(func=cmd_nom_batch)
 
     p = sub.add_parser("paper", help="methods + таблицы S1–S3 + checksums")
     p.add_argument("--dataset", required=True); p.add_argument("--out", required=True)

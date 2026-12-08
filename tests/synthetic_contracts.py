@@ -133,7 +133,7 @@ class GoldenManifest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     golden_version: str = "1"
-    contract_version: str = "1"
+    contract_version: str = "2"
     created: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
     env: Dict[str, str] = Field(default_factory=dict)
     pipeline_params: Dict[str, object] = Field(default_factory=dict)

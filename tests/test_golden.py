@@ -27,12 +27,13 @@ MANIFEST = GOLDEN / "manifest.json"
 pytestmark = pytest.mark.skipif(not MANIFEST.exists(), reason="golden manifest not generated")
 
 NUMERIC_PEAKS = {"mz_raw", "mz_cal", "calib_ppm", "intensity", "noise", "SN", "apex",
-                 "C", "H", "O", "N", "S", "theo_mz", "err_ppm", "n_candidates", "parent"}
+                 "C", "H", "O", "N", "S", "theo_mz", "err_ppm", "n_candidates", "parent",
+                 "charge"}
 BOOL_PEAKS = {"assigned", "duplicate_formula", "polyether_series", "in_blank", "passes_filters", "final"}
 
 NUMERIC_FORMULAS = {"C", "H", "O", "N", "S", "theo_mz", "mz_cal", "err_ppm", "n_candidates",
                     "intensity", "rel_intensity", "SN", "H/C", "O/C", "DBE", "DBE-O", "DBE-OC",
-                    "AI", "AI_mod", "NOSC"}
+                    "AI", "AI_mod", "NOSC", "charge"}
 BOOL_FORMULAS = {"CRAM"}
 
 

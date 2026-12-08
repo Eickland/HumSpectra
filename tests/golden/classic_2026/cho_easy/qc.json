@@ -30,6 +30,10 @@
  "n_strong": 250,
  "assign_tol_ppm": 0.5,
  "assigned": 250,
+ "n_multi_charge": 0,
+ "charge_states": {
+  "1": 250
+ },
  "iso13C": 244,
  "iso34S": 0,
  "duplicate": 0,
@@ -104,6 +108,23 @@
   "mean_NOSC": -0.48617993636009627,
   "wmean_NOSC": -0.4798182456973783
  },
+ "nom_descriptors": null,
+ "steps": [
+  "convert.msconvert_profile",
+  "read.mzml_profile",
+  "noise.local_robust",
+  "peaks.local_max_parabola",
+  "library.brutto_rules",
+  "calibrate.hough_lowess",
+  "assign.nearest",
+  "isotopes.delta_mass",
+  "cleanup.contaminants",
+  "cleanup.polyether",
+  "cleanup.blank",
+  "cleanup.filters",
+  "descriptors.formula_metrics"
+ ],
+ "n_steps": 13,
  "params": {
   "sn": 6.0,
   "noise_window": 50.0,
@@ -137,6 +158,7 @@
   "tol_sigma": 3.0,
   "tol_min": 0.5,
   "tol_max": 1.0,
+  "charge_max": 1,
   "hc_range": [
    0.3,
    2.0
@@ -153,7 +175,7 @@
   "poor_sigma_ppm": 0.5
  },
  "contract": {
-  "version": "1",
+  "version": "2",
   "peaks": [
    "sample",
    "mz_raw",
@@ -171,6 +193,7 @@
    "theo_mz",
    "err_ppm",
    "assigned",
+   "charge",
    "n_candidates",
    "formula",
    "isotope",
@@ -185,6 +208,7 @@
   ],
   "formulas": [
    "formula",
+   "charge",
    "C",
    "H",
    "O",
@@ -232,9 +256,9 @@
   ]
  },
  "provenance": {
-  "run_id": "2405ebed58004fe8ae5d3473b8cfb2c3",
-  "config_hash": "55d6a662303f7430f88290ae52659abbf8ff788545b7eea9dee2da7bc95efa28",
-  "contract_version": "1",
+  "run_id": "2d0e62fd57204ce290b2af562a774c1b",
+  "config_hash": "8739e64849d48cb9bd0c83d233eba9c4dea521c4924459823148e10f4f870560",
+  "contract_version": "2",
   "steps": [
    {
     "stage": "convert",

@@ -1,0 +1,2 @@
+[console_scripts]
+humspectra-ms = HumSpectra.mass_spectra.pipeline.cli:main

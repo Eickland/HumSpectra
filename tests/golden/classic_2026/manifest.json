@@ -1,13 +1,13 @@
 {
  "golden_version": "1",
- "contract_version": "1",
- "created": "2026-11-25T19:02:12",
+ "contract_version": "2",
+ "created": "2026-12-07T19:20:19",
  "env": {
   "python": "3.12.0",
   "numpy": "2.1.3",
   "pandas": "2.2.3",
   "pyopenms": "3.4.0",
-  "humspectra": "0.8.1"
+  "humspectra": "0.9.3"
  },
  "pipeline_params": {
   "sn": 6.0,
@@ -42,6 +42,7 @@
   "tol_sigma": 3.0,
   "tol_min": 0.5,
   "tol_max": 1.0,
+  "charge_max": 1,
   "hc_range": [
    0.3,
    2.0
@@ -55,7 +56,11 @@
   "remove_blank": true,
   "remove_contaminants": true,
   "remove_polyether": true,
-  "poor_sigma_ppm": 0.5
+  "poor_sigma_ppm": 0.5,
+  "ref_window_ppm": 5.0,
+  "ref_bin_ppm": 0.1,
+  "ref_select_ppm": 0.5,
+  "ref_min_common": 10
  },
  "cases": [
   {
@@ -65,17 +70,17 @@
    "outputs": [
     {
      "path": "cho_easy/peaks.csv",
-     "sha256": "19589bc984b4dd4c495b2f17e68fff9a81c4ed2c7e1c9992f2ff787c4c49a111",
+     "sha256": "3387eb28d769d52d5055d612518d73c3829163dcaf4220e9d098a434bab22f49",
      "rows": 494
     },
     {
      "path": "cho_easy/formulas.csv",
-     "sha256": "4104b70c3c6c45976e0f066705be41967d1f954889310661bbfb44a56dbcb2db",
+     "sha256": "8ad8143a97fca2d8952f0e3a0f03a11cd436afb56013d6e2c3bc56add988e721",
      "rows": 250
     },
     {
      "path": "cho_easy/qc.json",
-     "sha256": "507e8ba65850e1181b8b85e372170331b3abd5162e946fe40a7f55f22ae45a22",
+     "sha256": "eb8260f3360378ad48654ed105450b656616a47be28f94075dc684df3fd9e176",
      "rows": null
     }
    ]
@@ -87,17 +92,17 @@
    "outputs": [
     {
      "path": "dom_like/peaks.csv",
-     "sha256": "b9f783fb7203a2731d96a3fe67fe772abe5fea248eafd91c1456ab1664defb67",
+     "sha256": "d3a947c30c41a8a56750a225b0aa2a0f3bf0ea08f27773f27ddee49cdbe6ab89",
      "rows": 1051
     },
     {
      "path": "dom_like/formulas.csv",
-     "sha256": "931d334d6db5c0d4872c4618bcc834678cf62d4c9ed694448c66b1d8596cc6f3",
+     "sha256": "3b6df13481dffb625fcc3c958b4334c19ab860e7ca930436985189870adb8faa",
      "rows": 213
     },
     {
      "path": "dom_like/qc.json",
-     "sha256": "cd0ea0479c519185e33d80d2d23b323bf38a81ac8d17a92c4cf57e21c7e71297",
+     "sha256": "0cd4cc7b84cd7c63bff7ccd0d27cc216acb59b476c45f61deb17b2fca8af70b8",
      "rows": null
     }
    ]
@@ -109,17 +114,17 @@
    "outputs": [
     {
      "path": "low_signal/peaks.csv",
-     "sha256": "e90a2791f21e28a6b1c2ba44d80f812038bb6f770c3fc442577104d12fb61e45",
+     "sha256": "0506b29af19e79ac7bd8f42511a21141493e66ccc1a62e67477168ae0eaebd60",
      "rows": 53
     },
     {
      "path": "low_signal/formulas.csv",
-     "sha256": "8127b3ff102aabee2e152d9380c5596f493207efb17c82d7968a9d6b66aaf256",
+     "sha256": "696bb896cea69cc4b651c34795fa8529a441b09133ff1c126f1dc83db0616f4a",
      "rows": 13
     },
     {
      "path": "low_signal/qc.json",
-     "sha256": "e2e7edece69aa5cb39662fe195834fbc61153b6d76ad2c9bf1db66b82f1c9d08",
+     "sha256": "9bc0bc75a1c880df3da9752e1096931101ea1259b19663c53669665f40a8e261",
      "rows": null
     }
    ]
@@ -131,17 +136,17 @@
    "outputs": [
     {
      "path": "big_offset/peaks.csv",
-     "sha256": "0154e184ff4eae7e0a5feb3f2f1b9aaa03ac9eb819f64dcc26ea3a2ee1191b98",
+     "sha256": "2eaab8cdf6b90452059eb395067a377450a8a24af3efee315dd1eba2b9082c50",
      "rows": 492
     },
     {
      "path": "big_offset/formulas.csv",
-     "sha256": "914a3471dc1bf7601aabda93e61a3751e400e30ddafefc2bdcccad5ce38cc600",
+     "sha256": "d1432ddeb8d69a8298bffc2e33c86ac4d5541ee2f3d8ed43a949e0c6e8a7ff4e",
      "rows": 250
     },
     {
      "path": "big_offset/qc.json",
-     "sha256": "ad55ac25b0ef913a67c8c48ec8e224d52b763f3b5ddacf7acf2b856e632f6349",
+     "sha256": "d7f2bceb8f6ecee1d9b02834c171bf90b1a9e1bb15401569a87e348faced4714",
      "rows": null
     }
    ]

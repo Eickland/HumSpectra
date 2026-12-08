@@ -1,0 +1,366 @@
+{
+ "n_checks": 51,
+ "n_failed": 0,
+ "n_skipped": 0,
+ "n_ok": 51,
+ "data": "C:\\Users\\Kirill\\AppData\\Local\\Temp\\dsh-PxY03x\\nomspectra_verify_1j2fmwxg\\data\\peaks_a.csv",
+ "results": [
+  {
+   "check": "elements_table [NOM-SRC: brutto.py:179-475]",
+   "status": "ok",
+   "detail": "shape=(285, 5)",
+   "seconds": 0.003,
+   "marker": "brutto/elements_table"
+  },
+  {
+   "check": "brutto_gen(default) [NOM-SRC: brutto.py:37-109]",
+   "status": "ok",
+   "detail": "shape=(244362, 6)",
+   "seconds": 0.564,
+   "marker": "brutto/brutto_gen"
+  },
+  {
+   "check": "brutto_gen(rules=False) [NOM-SRC: brutto.py:37-109]",
+   "status": "ok",
+   "detail": "shape=(720, 4)",
+   "seconds": 0.005,
+   "marker": "brutto/brutto_gen"
+  },
+  {
+   "check": "brutto_gen(isotopes C_13) [NOM-SRC: brutto.py:111-128]",
+   "status": "ok",
+   "detail": "shape=(411, 5)",
+   "seconds": 0.01,
+   "marker": "brutto/_merge_isotopes"
+  },
+  {
+   "check": "read_csv [NOM-SRC: spectrum.py:63-166]",
+   "status": "ok",
+   "detail": "shape=(13374, 2)",
+   "seconds": 0.01,
+   "marker": "load/nom_table"
+  },
+  {
+   "check": "read_csv(take_only_mz) [NOM-SRC: spectrum.py:63-166]",
+   "status": "ok",
+   "detail": "shape=(13374, 2)",
+   "seconds": 0.011,
+   "marker": "load/nom_table"
+  },
+  {
+   "check": "assign(default) [NOM-SRC: spectrum.py:272-401]",
+   "status": "ok",
+   "detail": "shape=(13374, 9)",
+   "seconds": 0.002,
+   "marker": "assign/nom_assign"
+  },
+  {
+   "check": "assign(abs_error, +) [NOM-SRC: spectrum.py:272-401]",
+   "status": "ok",
+   "detail": "shape=(13374, 9)",
+   "seconds": 1.124,
+   "marker": "assign/nom_assign"
+  },
+  {
+   "check": "assign(charge_max=2) [NOM-SRC: spectrum.py:272-401]",
+   "status": "ok",
+   "detail": "shape=(13374, 9)",
+   "seconds": 1.2,
+   "marker": "assign/nom_assign"
+  },
+  {
+   "check": "drop_unassigned [NOM-SRC: spectrum.py:486-506]",
+   "status": "ok",
+   "detail": "shape=(4023, 9)",
+   "seconds": 0.001,
+   "marker": "cleanup/nom_drop_unassigned"
+  },
+  {
+   "check": "noise_filter(auto) [NOM-SRC: spectrum.py:425-484]",
+   "status": "ok",
+   "detail": "shape=(7856, 2)",
+   "seconds": 0.018,
+   "marker": "noise/nom_noise_filter"
+  },
+  {
+   "check": "noise_filter{'force': 3.0} [NOM-SRC: spectrum.py:425-484]",
+   "status": "ok",
+   "detail": "shape=(4223, 2)",
+   "seconds": 0.017,
+   "marker": "noise/nom_noise_filter"
+  },
+  {
+   "check": "noise_filter{'quantile': 0.5} [NOM-SRC: spectrum.py:425-484]",
+   "status": "ok",
+   "detail": "shape=(6687, 2)",
+   "seconds": 0.012,
+   "marker": "noise/nom_noise_filter"
+  },
+  {
+   "check": "normalize(sum) [NOM-SRC: spectrum.py:575-606]",
+   "status": "ok",
+   "detail": "shape=(13374, 2)",
+   "seconds": 0.012,
+   "marker": "normalize/nom_normalize"
+  },
+  {
+   "check": "normalize(max) [NOM-SRC: spectrum.py:575-606]",
+   "status": "ok",
+   "detail": "shape=(13374, 2)",
+   "seconds": 0.013,
+   "marker": "normalize/nom_normalize"
+  },
+  {
+   "check": "normalize(mean) [NOM-SRC: spectrum.py:575-606]",
+   "status": "ok",
+   "detail": "shape=(13374, 2)",
+   "seconds": 0.012,
+   "marker": "normalize/nom_normalize"
+  },
+  {
+   "check": "normalize(median) [NOM-SRC: spectrum.py:575-606]",
+   "status": "ok",
+   "detail": "shape=(13374, 2)",
+   "seconds": 0.012,
+   "marker": "normalize/nom_normalize"
+  },
+  {
+   "check": "filter_by_C13 [NOM-SRC: spectrum.py:524-573]",
+   "status": "ok",
+   "detail": "shape=(13374, 10)",
+   "seconds": 1.566,
+   "marker": "isotopes/nom_filter_by_c13"
+  },
+  {
+   "check": "filter_by_C13{'remove': True} [NOM-SRC: spectrum.py:524-573]",
+   "status": "ok",
+   "detail": "shape=(1625, 10)",
+   "seconds": 1.627,
+   "marker": "isotopes/nom_filter_by_c13"
+  },
+  {
+   "check": "calc_all_metrics [NOM-SRC: spectrum.py:1696-1721]",
+   "status": "ok",
+   "detail": "shape=(4023, 26)",
+   "seconds": 0.003,
+   "marker": "descriptors/nom_calc_all"
+  },
+  {
+   "check": "AI_nom/CRAM_nom naming [NOM-EXT]",
+   "status": "ok",
+   "detail": "scalar",
+   "seconds": 0.0,
+   "marker": "descriptors/nom_ai,nom_cram"
+  },
+  {
+   "check": "get_mol_class(None) [NOM-SRC: spectrum.py:1416-1487]",
+   "status": "ok",
+   "detail": "shape=(7, 2)",
+   "seconds": 0.082,
+   "marker": "metrics/nom_mol_density"
+  },
+  {
+   "check": "get_mol_class(kellerman) [NOM-SRC: spectrum.py:1416-1487]",
+   "status": "ok",
+   "detail": "shape=(10, 2)",
+   "seconds": 0.07,
+   "marker": "metrics/nom_mol_density"
+  },
+  {
+   "check": "get_mol_class(perminova) [NOM-SRC: spectrum.py:1416-1487]",
+   "status": "ok",
+   "detail": "shape=(8, 2)",
+   "seconds": 0.059,
+   "marker": "metrics/nom_mol_density"
+  },
+  {
+   "check": "get_mol_metrics(weight) [NOM-SRC: spectrum.py:1645-1694]",
+   "status": "ok",
+   "detail": "shape=(16, 2)",
+   "seconds": 0.561,
+   "marker": "metrics/nom_mol_metrics"
+  },
+  {
+   "check": "get_mol_metrics(mean) [NOM-SRC: spectrum.py:1645-1694]",
+   "status": "ok",
+   "detail": "shape=(16, 2)",
+   "seconds": 0.557,
+   "marker": "metrics/nom_mol_metrics"
+  },
+  {
+   "check": "get_mol_metrics(median) [NOM-SRC: spectrum.py:1645-1694]",
+   "status": "ok",
+   "detail": "shape=(16, 2)",
+   "seconds": 0.562,
+   "marker": "metrics/nom_mol_metrics"
+  },
+  {
+   "check": "get_mol_metrics(max) [NOM-SRC: spectrum.py:1645-1694]",
+   "status": "ok",
+   "detail": "shape=(16, 2)",
+   "seconds": 0.563,
+   "marker": "metrics/nom_mol_metrics"
+  },
+  {
+   "check": "get_mol_metrics(min) [NOM-SRC: spectrum.py:1645-1694]",
+   "status": "ok",
+   "detail": "shape=(16, 2)",
+   "seconds": 0.559,
+   "marker": "metrics/nom_mol_metrics"
+  },
+  {
+   "check": "get_mol_metrics(std) [NOM-SRC: spectrum.py:1645-1694]",
+   "status": "ok",
+   "detail": "shape=(16, 2)",
+   "seconds": 0.573,
+   "marker": "metrics/nom_mol_metrics"
+  },
+  {
+   "check": "get_squares_vk [NOM-SRC: spectrum.py:1564-1643]",
+   "status": "ok",
+   "detail": "shape=(20, 2)",
+   "seconds": 0.028,
+   "marker": "metrics/nom_vk_squares"
+  },
+  {
+   "check": "get_dbe_vs_o [NOM-SRC: spectrum.py:1489-1562]",
+   "status": "ok",
+   "detail": "(np.float64(0.49892980667833897), np.float64(5.241901898405102)) vs (np.float64(0.49892980667833897), np.float64(5.241901898405102))",
+   "seconds": 0.022,
+   "marker": "metrics/nom_dbe_vs_o"
+  },
+  {
+   "check": "ErrorTable.assign_error [NOM-SRC: recal.py:270-314]",
+   "status": "ok",
+   "detail": "shape=(100, 2)",
+   "seconds": 1.005,
+   "marker": "calibrate/nom_error_table"
+  },
+  {
+   "check": "ErrorTable.massdiff_error [NOM-SRC: recal.py:316-349]",
+   "status": "ok",
+   "detail": "shape=(100, 3)",
+   "seconds": 7.743,
+   "marker": "calibrate/nom_error_table"
+  },
+  {
+   "check": "recallibrate(assign) [NOM-SRC: recal.py:30-91]",
+   "status": "ok",
+   "detail": "shape=(13374, 2)",
+   "seconds": 3.203,
+   "marker": "calibrate/nom_recalibrate"
+  },
+  {
+   "check": "Tmds.calc(p=0.2) [NOM-SRC: diff.py:189-271]",
+   "status": "ok",
+   "detail": "shape=(1106, 3)",
+   "seconds": 0.001,
+   "marker": "tmds/nom_tmds_calc"
+  },
+  {
+   "check": "Tmds.assign+calc_mass [NOM-SRC: diff.py:304-349]",
+   "status": "ok",
+   "detail": "shape=(51, 9)",
+   "seconds": 0.001,
+   "marker": "tmds/nom_tmds_assign"
+  },
+  {
+   "check": "assign_by_tmds [NOM-SRC: diff.py:30-144]",
+   "status": "ok",
+   "detail": "shape=(1500, 10)",
+   "seconds": 0.543,
+   "marker": "tmds/nom_assign_by_tmds"
+  },
+  {
+   "check": "set_op or [NOM-SRC: spectrum.py:753-887]",
+   "status": "ok",
+   "detail": "shape=(456, 10)",
+   "seconds": 0.032,
+   "marker": "compare/nom_set_op:or"
+  },
+  {
+   "check": "set_op and [NOM-SRC: spectrum.py:753-887]",
+   "status": "ok",
+   "detail": "shape=(144, 10)",
+   "seconds": 0.03,
+   "marker": "compare/nom_set_op:and"
+  },
+  {
+   "check": "set_op sub [NOM-SRC: spectrum.py:753-887]",
+   "status": "ok",
+   "detail": "shape=(156, 10)",
+   "seconds": 0.035,
+   "marker": "compare/nom_set_op:sub"
+  },
+  {
+   "check": "set_op xor [NOM-SRC: spectrum.py:753-887]",
+   "status": "ok",
+   "detail": "shape=(312, 10)",
+   "seconds": 0.083,
+   "marker": "compare/nom_set_op:xor"
+  },
+  {
+   "check": "simmilarity(cosine) [NOM-SRC: spectrum.py:938-998]",
+   "status": "ok",
+   "detail": "scalar",
+   "seconds": 0.026,
+   "marker": "compare/nom_similarity"
+  },
+  {
+   "check": "simmilarity(tanimoto) [NOM-SRC: spectrum.py:938-998]",
+   "status": "ok",
+   "detail": "scalar",
+   "seconds": 0.025,
+   "marker": "compare/nom_similarity"
+  },
+  {
+   "check": "simmilarity(jaccard) [NOM-SRC: spectrum.py:938-998]",
+   "status": "ok",
+   "detail": "scalar",
+   "seconds": 0.026,
+   "marker": "compare/nom_similarity"
+  },
+  {
+   "check": "SpectrumList.get_simmilarity [NOM-SRC: spectra.py:152-186]",
+   "status": "ok",
+   "detail": "shape=(2, 2)",
+   "seconds": 0.025,
+   "marker": "collection/get_simmilarity"
+  },
+  {
+   "check": "SpectrumList.get_mol_metrics [NOM-SRC: spectra.py:188-220]",
+   "status": "ok",
+   "detail": "shape=(16, 2)",
+   "seconds": 0.174,
+   "marker": "collection/get_mol_metrics"
+  },
+  {
+   "check": "SpectrumList.get_mol_density [NOM-SRC: spectra.py:252-283]",
+   "status": "ok",
+   "detail": "shape=(7, 2)",
+   "seconds": 0.04,
+   "marker": "collection/get_mol_density"
+  },
+  {
+   "check": "SpectrumList.get_square_vk [NOM-SRC: spectra.py:222-250]",
+   "status": "ok",
+   "detail": "shape=(20, 2)",
+   "seconds": 0.052,
+   "marker": "collection/get_square_vk"
+  },
+  {
+   "check": "recipe nomspectra_2026 vs ручная цепочка",
+   "status": "ok",
+   "detail": "shape=(3618, 26)",
+   "seconds": 0.003,
+   "marker": "recipes/nomspectra_2026"
+  },
+  {
+   "check": "recipe steps count",
+   "status": "ok",
+   "detail": "scalar",
+   "seconds": 0.0,
+   "marker": "pipeline/provenance"
+  }
+ ]
+}

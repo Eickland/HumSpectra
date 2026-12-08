@@ -37,12 +37,53 @@ def test_index(client):
     assert "Рецепт" not in r.text
 
 
+def test_page_routes_serve_the_shell(client):
+    c, _ = client
+    for path in ("/process", "/pipeline", "/runs", "/runs/abc123", "/settings"):
+        r = c.get(path)
+        assert r.status_code == 200, path
+        assert "HumSpectra" in r.text, path
+        assert 'id="pipeline-edit"' in r.text, path
+
+
+def test_theme_toggle_present(client):
+    c, _ = client
+    html = c.get("/").text
+    assert 'id="theme-toggle"' in html
+    assert "humspectra.theme" in html
+    assert 'aria-pressed="false"' in html
+
+
+def test_index_preset_and_group_hints(client):
+    c, _ = client
+    html = c.get("/").text
+    assert "Пресет параметров" in html
+    assert "id=\"preset-hint\"" in html
+    assert "id=\"groups-warning\"" in html
+    assert "title=\"Полуширина поиска" in html      # подсказка «Макс. сдвиг»
+    assert "title=\"Регулярное выражение" in html   # подсказка группы A
+
+
+def test_job_bad_group_regex_rejected(client):
+    c, root = client
+    r = c.post("/api/jobs", json={
+        "inputs": [str(root / "S1.mzML")],
+        "groups": {"A": "(", "B": r"SL\d"},
+    })
+    assert r.status_code == 422
+    assert "группа A" in r.json()["detail"]
+
+
 def test_algorithms_and_recipes(client):
     c, _ = client
     assert c.get("/api/algorithms").status_code == 200
     stages = c.get("/api/algorithms").json()
     assert any(x["stage"] == "calibrate" and x["id"] == "reference_offset" for x in stages)
-    assert len(c.get("/api/recipes").json()) == 2
+    recipes = c.get("/api/recipes").json()
+    ids = {r["id"] for r in recipes}
+    assert {"classic_2026", "recommended_2026", "peaks_table_2026",
+            "nomspectra_2026", "nomspectra_tmds_2026", "nomspectra_recal_2026"} <= ids
+    assert {r["kind"] for r in recipes} == {"classic", "table", "nom"}
 
 
 def test_scan(client):
@@ -163,7 +204,8 @@ def test_pipeline_seed(client):
     assert peaks["params"]["sn"] == 7
     calibrate = next(step for step in steps if step["stage"] == "calibrate")
     ids = {option["id"] for option in calibrate["options"]}
-    assert ids == {"auto", "composite", "hough_lowess", "mass_diff"}
+    # [NOM-EXT] nomspectra_error доступен как альтернатива калибровки до assign
+    assert ids == {"auto", "composite", "hough_lowess", "mass_diff", "nomspectra_error"}
 
 
 def test_pipeline_custom_validation(client):

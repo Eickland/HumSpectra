@@ -50,12 +50,12 @@ Truth-таблица в golden не сохраняется: она восста�
 
 ## 3. Контракты артефактов
 
-Файл: `HumSpectra/mass_spectra/pipeline/contracts.py`, версия `1`.
+Файл: `HumSpectra/mass_spectra/pipeline/contracts.py`, версия `2`.
 
-- `PEAKS_COLUMNS` — 27 колонок, включая `sample` (на уровне batch), `mz_raw`, `mz_cal`,
+- `PEAKS_COLUMNS` — 28 колонок, включая `sample` (на уровне batch), `mz_raw`, `mz_cal`,
   `calib_ppm`, `intensity`, `noise`, `SN`, `apex`, элементы, `theo_mz`, `err_ppm`, `assigned`,
-  `n_candidates`, `formula`, `isotope`, `parent`, `S34_check`, флаги.
-- `FORMULAS_COLUMNS` — 26 колонок, включая дескрипторы (H/C, O/C, DBE, AI, NOSC, CRAM и т.д.).
+  `charge`, `n_candidates`, `formula`, `isotope`, `parent`, `S34_check`, флаги.
+- `FORMULAS_COLUMNS` — 27 колонок, включая `charge` и дескрипторы (H/C, O/C, DBE, AI, NOSC, CRAM и т.д.).
 - `QC_REQUIRED_KEYS` — обязательные ключи qc; `quality` — enum.
 - `validate_peaks`, `validate_formulas`, `validate_qc` — проверки при записи/чтении.
 - `contract_schema()` — JSON-описание для manifest/БД; версия пишется в `qc["contract"]`.

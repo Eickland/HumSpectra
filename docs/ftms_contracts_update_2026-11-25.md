@@ -1,5 +1,9 @@
 # Процедура обновления контрактов (peaks / formulas / qc / golden)
 
+> Актуальная версия контракта — **2** (добавлен `charge` в peaks/formulas,
+> многозарядное приписывание; `formulas` уникальны по паре `(formula, charge)`).
+> Примеры версий ниже описывают процедуру, а не текущее состояние.
+
 Дата: 25.11.2026. Относится к `contracts.py`, `tests/synthetic_contracts.py` и
 `tests/golden/`.
 

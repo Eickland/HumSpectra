@@ -55,18 +55,27 @@ def convert_to_mzml(src, out_dir, exe: Optional[str] = None, overwrite: bool = F
     return out
 
 
-def find_inputs(root, skip_dirs=("SN_",)) -> List[Path]:
+def find_inputs(root, skip_dirs=("SN_",), include_tables: bool = False) -> List[Path]:
     """
     Все спектры в папке и подпапках: файлы прибора (.d — это папка) и .mzML. Папки, начинающиеся с skip_dirs
     (результаты apply_snr и т.п.), пропускаются; .mzML с тем же именем, что и файл прибора, считается его конвертацией.
+
+    include_tables=True добавляет табличные спектры (csv/txt/tsv/xlsx/xls, см.
+    ``pipeline.tables``) — для уже извлечённых пик-листов; по умолчанию выключено,
+    чтобы ``run_batch`` классического mzML-пайплайна не получал CSV.
     """
+    from .tables import TABLE_SUFFIXES
+
     root = Path(root)
+    suffixes = set(RAW_SUFFIXES) | {".mzml"}
+    if include_tables:
+        suffixes |= set(TABLE_SUFFIXES)
     found = {}
     for p in sorted(root.rglob("*")):
         rel = p.relative_to(root).parts
         if any(part.startswith(skip_dirs) for part in rel[:-1]) or any(part.lower().endswith(".d") for part in rel[:-1]):
             continue
-        if p.suffix.lower() in RAW_SUFFIXES or p.suffix.lower() == ".mzml":
+        if p.suffix.lower() in suffixes:
             found.setdefault(str(p.parent / p.stem), []).append(p)
     out = []
     for key, paths in found.items():

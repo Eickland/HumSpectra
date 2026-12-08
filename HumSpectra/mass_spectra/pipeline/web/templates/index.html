@@ -3,163 +3,443 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>HumSpectra · FT-ICR MS</title>
+  <script>
+    // Выбор темы до первой отрисовки: сохранённый или системный.
+    (() => {
+      const key = "humspectra.theme";
+      let theme = null;
+      try { theme = localStorage.getItem(key); } catch (_) { /* приватный режим */ }
+      if (theme !== "light" && theme !== "dark") {
+        theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+          ? "dark" : "light";
+      }
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header>
-  <div>
-    <h1>HumSpectra <span>FT-ICR MS</span></h1>
-    <p class="muted">Локальный обработчик: mzML / Bruker .d → пики → калибровка → формулы → проект → статья</p>
+<a class="skip-link" href="#main">К содержимому</a>
+
+<header class="masthead">
+  <div class="masthead-inner">
+    <a class="brand" href="/" data-route>
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">HumSpectra</span>
+      <span class="brand-sub">FT-ICR MS</span>
+    </a>
+    <nav class="tabs" aria-label="Разделы">
+      <a href="/" data-route data-nav="data">Данные</a>
+      <a href="/process" data-route data-nav="process">Обработка</a>
+      <a href="/pipeline" data-route data-nav="pipeline">Конструктор</a>
+      <a href="/runs" data-route data-nav="runs">Запуски <span id="nav-runs-count" class="nav-count hidden"></span></a>
+      <a href="/settings" data-route data-nav="settings">Настройки</a>
+    </nav>
+    <button id="theme-toggle" class="theme-toggle" type="button"
+            aria-label="Тёмная тема" aria-pressed="false" title="Включить тёмную тему">
+      <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"></path>
+      </svg>
+      <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4"></circle>
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+      </svg>
+    </button>
   </div>
-  <div id="roots" class="muted"></div>
 </header>
 
-<main>
-  <section class="card" id="tools-card">
-    <h2>msconvert (ProteoWizard)</h2>
-    <div class="row">
-      <span id="msconvert-status" class="muted">проверка…</span>
-      <button id="msconvert-refresh" class="ghost" type="button">Проверить</button>
-    </div>
-    <div class="row">
-      <input id="msconvert-path" type="text" placeholder="путь к msconvert.exe (пусто — автопоиск)" spellcheck="false">
-      <button id="msconvert-save" class="primary" type="button">Сохранить</button>
-      <button id="msconvert-clear" class="ghost" type="button">Сбросить</button>
-    </div>
-    <p class="muted" id="msconvert-hint">Ищем в PATH и стандартных каталогах ProteoWizard. Настройка хранится в профиле пользователя.</p>
+<main id="main" class="wrap" tabindex="-1">
+  <div id="error" class="app-error hidden" role="alert">
+    <p id="error-text"></p>
+    <button id="error-close" class="btn btn-quiet btn-small" type="button">Скрыть</button>
+  </div>
+
+  <!-- 1. Данные -->
+  <section class="page" id="page-data" data-page="data">
+    <header class="page-head">
+      <div>
+        <h1>Данные</h1>
+        <p class="page-lede">Папка или один файл: профили mzML / Bruker .d, либо таблицы пиков CSV, TXT, TSV, XLSX.</p>
+      </div>
+    </header>
+
+    <section class="block">
+      <form id="data-form" class="data-form" novalidate>
+        <div class="field">
+          <label class="field-label" for="path">Папка или файл</label>
+          <div class="field-row">
+            <input id="path" type="text" placeholder="D:\data\KNP-2026\runs" spellcheck="false" autocomplete="off" aria-describedby="path-hint">
+            <button id="browse" class="btn" type="button">Выбрать…</button>
+            <button id="scan" class="btn btn-primary" type="submit">Сканировать</button>
+          </div>
+          <p class="field-hint" id="path-hint">Можно указать папку с mzML/.d, отдельные таблицы пиков или один файл. Доступны только разрешённые папки — их список в <a href="/settings" data-route>настройках</a>.</p>
+        </div>
+        <p id="data-status" class="status" role="status"></p>
+      </form>
+    </section>
+
+    <section class="files hidden" id="files-wrap" aria-labelledby="files-title">
+      <div class="files-head">
+        <div>
+          <h2 id="files-title">Найденные данные</h2>
+          <p class="files-count" id="files-count">—</p>
+          <p class="field-hint hidden" id="blank-hint">Бланк учитывается только в classic-схемах для mzML/.d.</p>
+        </div>
+        <div class="files-tools">
+          <button id="select-all" class="btn btn-small" type="button">Выбрать все</button>
+          <label class="inline-field" for="blank">Бланк
+            <select id="blank"><option value="">— нет —</option></select>
+          </label>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="files-table">
+          <thead>
+            <tr>
+              <th class="col-check"><span class="visually-hidden">Выбрать</span></th>
+              <th>Образец</th>
+              <th class="col-folder">Папка</th>
+              <th class="col-kind">Тип</th>
+              <th class="num">Размер</th>
+            </tr>
+          </thead>
+          <tbody id="files"></tbody>
+        </table>
+      </div>
+      <div class="page-actions">
+        <a class="btn btn-primary" href="/process" data-route>К обработке</a>
+      </div>
+    </section>
   </section>
 
-  <section class="card">
-    <h2>1. Данные</h2>
-    <div class="row">
-      <input id="path" type="text" placeholder="C:\Users\Kirill\Desktop\Lab\KNP-2026\results\runs" spellcheck="false">
-      <button id="browse" class="ghost" type="button">Выбрать папку…</button>
-      <button id="scan" class="primary">Сканировать</button>
+  <!-- 2. Обработка -->
+  <section class="page" id="page-process" data-page="process" hidden>
+    <header class="page-head">
+      <div>
+        <h1>Обработка</h1>
+        <p class="page-lede">Схема, параметры и группы проб. Запуск считает выбранные спектры и открывает страницу запуска.</p>
+      </div>
+    </header>
+
+    <div class="workbench">
+      <div class="workbench-main">
+        <section class="scheme" aria-labelledby="scheme-title">
+          <div class="scheme-head">
+            <div>
+              <h2 id="scheme-title">Схема обработки</h2>
+              <p class="block-note">Pipeline — это последовательность стадий: от конвертации до дескрипторов. Порядок задан схемой.</p>
+            </div>
+            <span id="pipeline-badge" class="badge hidden">свой pipeline</span>
+          </div>
+          <label class="field scheme-select" for="recipe">Схема
+            <select id="recipe">
+              <optgroup label="mzML / .d (профиль)">
+                <option value="classic_2026">classic_2026 — hough_lowess</option>
+                <option value="recommended_2026">recommended_2026 — composite + sigma(m)</option>
+                <option value="classic_nomcal_2026">classic_nomcal_2026 — + NOM-калибровка</option>
+                <option value="classic_tmds_2026">classic_tmds_2026 — nearest→TMDS</option>
+                <option value="classic_tmds_auto_2026">classic_tmds_auto_2026 — nearest+TMDS одной стадией</option>
+              </optgroup>
+              <optgroup label="Таблица пиков (CSV/TXT/TSV/XLSX)">
+                <option value="peaks_table_2026">peaks_table_2026 — без convert/read/peaks</option>
+                <option value="peaks_table_nom_2026">peaks_table_nom_2026 — + NOM-дескрипторы</option>
+                <option value="peaks_table_nomcal_2026">peaks_table_nomcal_2026 — + NOM-калибровка</option>
+                <option value="peaks_table_tmds_2026">peaks_table_tmds_2026 — nearest→TMDS</option>
+                <option value="peaks_table_tmds_auto_2026">peaks_table_tmds_auto_2026 — nearest+TMDS одной стадией</option>
+              </optgroup>
+              <optgroup label="NOMspectra (таблица пиков)">
+                <option value="nomspectra_2026">nomspectra_2026 — полный NOMspectra</option>
+                <option value="nomspectra_tmds_2026">nomspectra_tmds_2026 — NOMspectra + TMDS</option>
+                <option value="nomspectra_recal_2026">nomspectra_recal_2026 — NOMspectra + перекалибровка</option>
+              </optgroup>
+            </select>
+          </label>
+          <ol id="scheme-rail" class="rail rail-compact" aria-label="Стадии выбранной схемы"></ol>
+          <div class="scheme-cta">
+            <button id="pipeline-edit" class="btn btn-construct" type="button">Конструктор pipeline</button>
+            <p class="scheme-meta" id="pipeline-mode">Стадии загружаются…</p>
+          </div>
+        </section>
+
+        <section class="block" aria-labelledby="preset-title">
+          <div class="block-head">
+            <h2 id="preset-title">Пресет параметров</h2>
+            <p class="block-note" id="preset-hint">Значения пресета подставляются в выбранный рецепт и служат начальными значениями для конструктора. В режиме своего pipeline они не используются.</p>
+          </div>
+          <div class="param-grid">
+            <div class="param-field" title="Порог детекции пиков: локальный максимум сохраняется, если вершина ≥ SN × локальный шум. Это не число пиков.">
+              <label class="param-label" for="sn">SN пиков</label>
+              <input id="sn" type="number" step="0.5" value="6" aria-describedby="sn-hint">
+              <p class="param-hint" id="sn-hint">Пик сохраняется, если вершина ≥ SN × локальный шум.</p>
+            </div>
+            <div class="param-field" title="Пики с S/N ≥ значения участвуют в калибровке; из них отбираются калибранты с подтверждённым ¹³C.">
+              <label class="param-label" for="calib-sn">Калибровочный SN</label>
+              <input id="calib-sn" type="number" step="1" value="10" aria-describedby="calib-sn-hint">
+              <p class="param-hint" id="calib-sn-hint">Пики с этим S/N участвуют в калибровке.</p>
+            </div>
+            <div class="param-field" title="Полуширина поиска постоянного сдвига масс (свободный член модели ошибки), ppm. Не окно приписывания формул и не предел итоговой поправки.">
+              <label class="param-label" for="max-shift">Макс. сдвиг, ppm</label>
+              <input id="max-shift" type="number" step="0.5" value="5" aria-describedby="max-shift-hint">
+              <p class="param-hint" id="max-shift-hint">Постоянный сдвиг масс, который ищет калибровка.</p>
+            </div>
+            <div class="param-field" title="Нижняя граница окна приписывания формул (адаптивно 3σ точности спектра), ppm.">
+              <label class="param-label" for="tol-min">Окно assign min, ppm</label>
+              <input id="tol-min" type="number" step="0.05" value="0.5" aria-describedby="tol-min-hint">
+              <p class="param-hint" id="tol-min-hint">Нижняя граница окна приписывания формул.</p>
+            </div>
+            <div class="param-field" title="Верхняя граница окна приписывания формул (адаптивно 3σ точности спектра), ppm.">
+              <label class="param-label" for="tol-max">Окно assign max, ppm</label>
+              <input id="tol-max" type="number" step="0.05" value="1.0" aria-describedby="tol-max-hint">
+              <p class="param-hint" id="tol-max-hint">Верхняя граница окна приписывания формул.</p>
+            </div>
+            <div class="param-field" title="Максимальный заряд иона при приписывании: 1 — только [M±H]⁻/⁺, 2 и выше — многозарядные ионы.">
+              <label class="param-label" for="charge-max">Макс. заряд ионов</label>
+              <input id="charge-max" type="number" min="1" max="10" step="1" value="1" aria-describedby="charge-max-hint">
+              <p class="param-hint" id="charge-max-hint">1 — только [M±H], 2 и выше — многозарядные ионы.</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="block" aria-labelledby="groups-title">
+          <div class="block-head">
+            <h2 id="groups-title">Сравнение групп</h2>
+            <p class="block-note">Две группы проб для <code>statistics.csv</code>: регулярное выражение по имени пробы. Проверяется сначала A, затем B; пробы без совпадения в статистику не попадают.</p>
+          </div>
+          <div class="param-grid">
+            <div class="param-field" title="Регулярное выражение по имени пробы (как re.search в Python), например ^SLB_. Проверяется первым: проба, подходящая под оба выражения, попадёт в A.">
+              <label class="param-label" for="group-a">Группа A (regex)</label>
+              <input id="group-a" type="text" placeholder="^SLB_" spellcheck="false" autocomplete="off" aria-describedby="group-a-hint">
+              <p class="param-hint" id="group-a-hint">Например, ^SLB_ — имена, начинающиеся с SLB_.</p>
+            </div>
+            <div class="param-field" title="Регулярное выражение по имени пробы, например ^SL_\d — все SL с цифрой. Пробы без совпадения в статистику не попадают.">
+              <label class="param-label" for="group-b">Группа B (regex)</label>
+              <input id="group-b" type="text" placeholder="^SL_\d" spellcheck="false" autocomplete="off" aria-describedby="group-b-hint">
+              <p class="param-hint" id="group-b-hint">Например, ^SL_\d — имена SL_ с цифрой.</p>
+            </div>
+          </div>
+          <div id="groups-warning" class="notice hidden" role="status"></div>
+        </section>
+
+        <details class="block disclosure">
+          <summary>msconvert для этого запуска</summary>
+          <div class="field">
+            <label class="field-label" for="job-msconvert">Путь к msconvert.exe</label>
+            <input id="job-msconvert" type="text" placeholder="пусто — авто или сохранённая настройка" spellcheck="false" autocomplete="off" aria-describedby="job-msconvert-hint">
+            <p class="field-hint" id="job-msconvert-hint">Нужен только для .d/.raw. Пусто — автопоиск или путь из <a href="/settings" data-route>настроек</a>.</p>
+          </div>
+        </details>
+      </div>
+
+      <aside class="run-aside" aria-labelledby="run-title">
+        <h2 id="run-title">Запуск</h2>
+        <dl class="facts">
+          <div><dt>Пробы</dt><dd id="run-count">0</dd></div>
+          <div><dt>Бланк</dt><dd id="run-blank">—</dd></div>
+          <div><dt>Схема</dt><dd id="run-scheme">classic_2026</dd></div>
+        </dl>
+        <p class="hint" id="run-hint">Выберите пробы на странице <a href="/" data-route>«Данные»</a>.</p>
+        <div id="start-error" class="notice bad hidden" role="alert"></div>
+        <button id="start" class="btn btn-primary btn-run" type="button">Запустить</button>
+        <p id="start-status" class="status" role="status"></p>
+      </aside>
     </div>
-    <p class="muted">Можно указать папку с mzML/.d или отдельный файл. Доступны только разрешённые корни.</p>
-    <div id="files-wrap" class="hidden">
-      <table>
-        <thead><tr><th></th><th>Образец</th><th>Тип</th><th>Размер</th><th>Путь</th></tr></thead>
-        <tbody id="files"></tbody>
-      </table>
-      <div class="row">
-        <label>Бланк:
-          <select id="blank"><option value="">— нет —</option></select>
+  </section>
+
+  <!-- 3. Конструктор -->
+  <section class="page" id="page-pipeline" data-page="pipeline" hidden>
+    <header class="page-head">
+      <div>
+        <h1 id="pipeline-title">Конструктор pipeline</h1>
+        <p class="page-lede">Выберите стадию слева, задайте алгоритм и параметры. Изменения применяются ко всему запуску.</p>
+      </div>
+      <div class="page-head-actions">
+        <span id="pipeline-badge-page" class="badge hidden">свой pipeline</span>
+        <a id="pipeline-close" class="btn" href="/process" data-route>К обработке</a>
+      </div>
+    </header>
+
+    <div class="builder">
+      <div class="builder-rail">
+        <div class="rail-head">
+          <p class="rail-caption">Стадии</p>
+          <p class="rail-source">Основа: <span id="pipeline-source">classic_2026</span></p>
+        </div>
+        <label class="field step-picker-field" for="step-picker">Стадия
+          <select id="step-picker"></select>
         </label>
-        <button id="select-all" class="ghost">Выбрать все</button>
+        <ol id="pipeline-steps" class="rail rail-vert"></ol>
+        <p class="rail-foot">Все стадии обязательны. Порядок задан схемой.</p>
       </div>
+
+      <section class="builder-editor" aria-labelledby="step-title">
+        <header class="editor-head">
+          <p class="step-index" id="step-index">Стадия 01</p>
+          <h2 id="step-title">Загрузка стадий…</h2>
+          <p class="editor-desc" id="step-desc"></p>
+        </header>
+        <div id="step-algo"></div>
+        <div class="param-grid" id="step-params"></div>
+        <div class="editor-tools">
+          <button id="step-reset" class="btn btn-quiet btn-small" type="button">Вернуть значения стадии</button>
+        </div>
+
+        <div class="builder-actions">
+          <p id="pipeline-status" class="status" role="status">загрузка…</p>
+          <div id="pipeline-error" class="notice bad hidden" role="alert"></div>
+          <div class="row">
+            <button id="pipeline-reset" class="btn" type="button">Сбросить к схеме</button>
+            <button id="pipeline-apply" class="btn btn-primary" type="button" disabled>Применить</button>
+          </div>
+        </div>
+      </section>
     </div>
   </section>
 
-  <section class="card">
-    <h2>2. Обработка</h2>
-    <div class="grid">
-      <label>Pipeline
-        <select id="recipe">
-          <option value="classic_2026">classic_2026 — hough_lowess</option>
-          <option value="recommended_2026">recommended_2026 — composite + sigma(m)</option>
-        </select>
-      </label>
-      <label>Группа A (regex)
-        <input id="group-a" placeholder="SLB">
-      </label>
-      <label>Группа B (regex)
-        <input id="group-b" placeholder="SL\d">
-      </label>
-      <label>SN пиков
-        <input id="sn" type="number" step="0.5" value="6">
-      </label>
-      <label>Калибровочный SN
-        <input id="calib-sn" type="number" step="1" value="10">
-      </label>
-      <label>Макс. сдвиг, ppm
-        <input id="max-shift" type="number" step="0.5" value="5">
-      </label>
-      <label>Окно assign min, ppm
-        <input id="tol-min" type="number" step="0.05" value="0.5">
-      </label>
-      <label>Окно assign max, ppm
-        <input id="tol-max" type="number" step="0.05" value="1.0">
-      </label>
-    </div>
-    <div class="row">
-      <button id="pipeline-edit" class="ghost" type="button">Конструктор pipeline…</button>
-      <span id="pipeline-badge" class="badge hidden">свой pipeline</span>
-      <span id="pipeline-mode" class="muted"></span>
-    </div>
-    <div class="row">
-      <label style="flex:1 1 520px">msconvert только для этого запуска
-        <input id="job-msconvert" type="text" placeholder="пусто — авто или сохранённая настройка" spellcheck="false">
-      </label>
-    </div>
-    <div class="row">
-      <button id="start" class="primary">Запустить</button>
-      <span id="start-status" class="muted"></span>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>3. Запуски</h2>
-    <table>
-      <thead><tr><th>ID</th><th>Статус</th><th>Прогресс</th><th>Pipeline</th><th>Создан</th><th>Формулы</th></tr></thead>
-      <tbody id="jobs"><tr><td colspan="6" class="muted">пока пусто</td></tr></tbody>
-    </table>
-  </section>
-
-  <section class="card hidden" id="result-card">
-    <div class="row between">
-      <h2>Результаты <span id="result-id" class="muted"></span></h2>
-      <a id="download" class="button" href="#">Скачать ZIP</a>
-    </div>
-    <div id="summary"></div>
-    <h3>QC</h3>
-    <div class="scroll"><table id="qc"></table></div>
-    <h3>Статистика</h3>
-    <div class="scroll"><table id="stats"></table></div>
-  </section>
-
-  <div id="error" class="error hidden"></div>
-
-  <div id="browser" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="browser-title">
-    <div class="modal-card">
-      <div class="row between">
-        <h2 id="browser-title">Папка со спектрами</h2>
-        <button id="browser-close" class="ghost" type="button">Закрыть</button>
+  <!-- 4. Запуски -->
+  <section class="page" id="page-runs" data-page="runs" hidden>
+    <header class="page-head">
+      <div>
+        <h1>Запуски</h1>
+        <p class="page-lede">Запуски на этой машине. Список обновляется сам, пока страница открыта.</p>
       </div>
-      <div class="row" id="browser-roots"></div>
-      <div id="browser-crumbs"></div>
-      <div class="dir-list" id="browser-list"></div>
-      <div class="row between">
-        <span id="browser-status" class="muted"></span>
-        <div class="row">
-          <button id="browser-up" class="ghost" type="button">Вверх</button>
-          <button id="browser-choose" class="primary" type="button">Выбрать эту папку</button>
+    </header>
+
+    <p id="runs-status" class="status" role="status"></p>
+    <div id="runs-table-wrap" class="table-wrap">
+      <table class="runs-table">
+        <thead>
+          <tr>
+            <th>Запуск</th>
+            <th>Схема</th>
+            <th>Статус</th>
+            <th>Прогресс</th>
+            <th class="col-created">Создан</th>
+            <th class="num">Проб</th>
+            <th><span class="visually-hidden">Открыть</span></th>
+          </tr>
+        </thead>
+        <tbody id="jobs">
+          <tr><td colspan="7" class="muted">Загрузка списка…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div id="runs-empty" class="empty hidden">
+      <h2>Запусков пока нет</h2>
+      <p>Выберите пробы на странице «Данные», настройте схему и нажмите «Запустить».</p>
+      <p><a class="btn btn-primary" href="/process" data-route>Перейти к обработке</a></p>
+    </div>
+  </section>
+
+  <!-- 5. Результаты запуска -->
+  <section class="page" id="page-run" data-page="run" hidden>
+    <nav class="crumbs" aria-label="Навигация">
+      <a href="/runs" data-route>Запуски</a>
+      <span aria-hidden="true">/</span>
+      <span id="run-crumb">Запуск</span>
+    </nav>
+    <header class="page-head">
+      <div>
+        <h1>Запуск <code id="result-id"></code></h1>
+        <p class="page-lede" id="run-meta">—</p>
+      </div>
+      <div class="page-head-actions">
+        <a id="download" class="btn btn-primary hidden" href="#" download>Скачать ZIP</a>
+        <span id="download-note" class="status">ZIP появится после завершения.</span>
+      </div>
+    </header>
+
+    <p id="run-live" class="run-live" role="status"></p>
+    <div id="run-error" class="notice bad hidden" role="alert"></div>
+
+    <div id="result-card">
+      <dl id="summary" class="summary-grid"></dl>
+      <section class="result-block" id="qc-block" aria-labelledby="qc-title">
+        <h2 id="qc-title">QC</h2>
+        <p class="table-note" id="qc-note"></p>
+        <div class="table-wrap" role="region" aria-label="Таблица QC" tabindex="0">
+          <table id="qc"></table>
+        </div>
+      </section>
+      <section class="result-block" id="stats-block" aria-labelledby="stats-title">
+        <h2 id="stats-title">Статистика</h2>
+        <p class="table-note" id="stats-note"></p>
+        <div class="table-wrap" role="region" aria-label="Таблица статистики" tabindex="0">
+          <table id="stats"></table>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <!-- 6. Настройки -->
+  <section class="page" id="page-settings" data-page="settings" hidden>
+    <header class="page-head">
+      <div>
+        <h1>Настройки</h1>
+        <p class="page-lede">Пути и msconvert. Настройки хранятся в профиле пользователя и не меняют данные.</p>
+      </div>
+    </header>
+
+    <section class="block" id="tools-card" aria-labelledby="msconvert-title">
+      <div class="block-head">
+        <h2 id="msconvert-title">msconvert (ProteoWizard)</h2>
+        <p class="block-note">Нужен для конвертации Bruker .d и .raw в mzML.</p>
+      </div>
+      <p id="msconvert-status" class="status">проверка…</p>
+      <div class="settings-form">
+        <div class="field">
+          <label class="field-label" for="msconvert-path">Путь к msconvert.exe</label>
+          <div class="field-row">
+            <input id="msconvert-path" type="text" placeholder="C:\Program Files\ProteoWizard\msconvert.exe" spellcheck="false" autocomplete="off" aria-describedby="msconvert-hint">
+            <button id="msconvert-save" class="btn btn-primary" type="button">Сохранить</button>
+            <button id="msconvert-clear" class="btn" type="button">Сбросить</button>
+            <button id="msconvert-refresh" class="btn" type="button">Проверить</button>
+          </div>
+          <p class="field-hint" id="msconvert-hint">Пусто — автопоиск в PATH и стандартных каталогах ProteoWizard. Настройки: —</p>
         </div>
       </div>
-    </div>
-  </div>
+      <p id="settings-status" class="status" role="status"></p>
+    </section>
 
-  <div id="pipeline-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pipeline-title">
-    <div class="modal-card pipeline-card">
-      <div class="row between">
-        <h2 id="pipeline-title">Конструктор pipeline</h2>
-        <button id="pipeline-close" class="ghost" type="button">Закрыть</button>
+    <section class="block" aria-labelledby="roots-title">
+      <div class="block-head">
+        <h2 id="roots-title">Разрешённые папки</h2>
+        <p class="block-note">Задаются при запуске сервера параметром <code>--root</code>. Обзор папок не выходит за их пределы.</p>
       </div>
-      <p class="muted">Стадии выполняются по порядку. Для калибровки можно выбрать алгоритм; параметры задаются у каждого шага.</p>
-      <div id="pipeline-steps" class="pipeline-steps"></div>
-      <div id="pipeline-error" class="error hidden"></div>
-      <div class="row between">
-        <span id="pipeline-status" class="muted"></span>
-        <div class="row">
-          <button id="pipeline-reset" class="ghost" type="button">Сбросить</button>
-          <button id="pipeline-apply" class="primary" type="button">Применить</button>
-        </div>
-      </div>
-    </div>
-  </div>
+      <ul id="roots" class="path-list"></ul>
+      <p class="hint">Результаты: <code id="settings-workdir">—</code></p>
+    </section>
+  </section>
 </main>
-<footer class="muted">Локальный сервис. Файлы не покидают машину; обработка идёт в <code>web_runs/</code>.</footer>
-<script src="/static/app.js"></script>
+
+<footer class="site-foot">
+  <div class="wrap">
+    Локальный сервис. Файлы не покидают машину; обработка идёт в рабочей папке сервера.
+  </div>
+</footer>
+
+<dialog id="browser" aria-labelledby="browser-title">
+  <div class="dialog-body">
+    <div class="dialog-head">
+      <h2 id="browser-title">Папка со спектрами</h2>
+      <button id="browser-close" class="btn btn-quiet" type="button">Закрыть</button>
+    </div>
+    <div class="roots-chips" id="browser-roots"></div>
+    <p id="browser-crumbs" class="crumbs-text"></p>
+    <div class="dir-list" id="browser-list"></div>
+    <div class="dialog-foot">
+      <span id="browser-status" class="status"></span>
+      <div class="row">
+        <button id="browser-up" class="btn" type="button">Вверх</button>
+        <button id="browser-choose" class="btn btn-primary" type="button">Выбрать эту папку</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<script src="/static/app.js" defer></script>
 </body>
 </html>

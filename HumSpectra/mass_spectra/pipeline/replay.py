@@ -59,8 +59,14 @@ def replay_run(db: ProvenanceDB, run_id: str, registry: Registry,
         raise ValueError(f"run {run_id}: spectrum has no source_path")
     config = ResolvedConfig.model_validate_json(run["config_json"])
     new_id = new_run_id or uuid.uuid4().hex
-    run_spectrum(source, config, registry, db=db, name=spec["sample"] or None,
-                 run_id=new_id)
+    if str(run["recipe"]).startswith("nomspectra"):
+        # рецепты NOMspectra работают с таблицами пиков, а не с mzML-профилем
+        from .nomspectra.run import run_nom_spectrum
+        run_nom_spectrum(source, config, registry, db=db, name=spec["sample"] or None,
+                         run_id=new_id)
+    else:
+        run_spectrum(source, config, registry, db=db, name=spec["sample"] or None,
+                     run_id=new_id)
     report = compare_runs(db, run_id, new_id)
     report["new_run_id"] = new_id
     report["source"] = source

@@ -5,9 +5,11 @@ from typing import Tuple
 
 from ..core.registry import AlgorithmCard
 from .params import (
-    AssignmentParams, AutoParams, CalibrationParams, CleanupParams, CompositeParams,
-    ConvertParams, DescriptorParams, IsotopeParams, LibraryParams, MassDiffParams,
-    NoiseParams, PeaksParams, ReadParams, ReferenceOffsetParams,
+    AssignmentParams, AutoParams, BaselineParams, CalibrationParams, CleanupParams,
+    CompositeParams, ConvertParams, DescriptorParams, IsotopeParams, LibraryParams,
+    MassDiffParams, NoiseParams, NomCalibrationParams, NomspectraDescriptorParams,
+    PeakTableParams, PeaksParams, ReadParams, ReferenceOffsetParams, TmdsAutoParams,
+    TmdsParams, WaveletParams,
 )
 
 CARDS: Tuple[AlgorithmCard, ...] = (
@@ -15,10 +17,17 @@ CARDS: Tuple[AlgorithmCard, ...] = (
                   description="Bruker .d/.raw -> profile mzML via msconvert"),
     AlgorithmCard("read", "mzml_profile", "1.0.0", ReadParams,
                   description="Profile MS1 spectrum from mzML (pyopenms or builtin)"),
+    AlgorithmCard("baseline", "lower_envelope", "1.0.0", BaselineParams,
+                  description="Baseline removal: rolling lower envelope or ALS"),
+    AlgorithmCard("load", "peak_table", "1.0.0", PeakTableParams,
+                  description="[TABLE-IN] CSV/TXT/TSV/XLSX peak list -> spectrum+peaks "
+                              "(replaces convert/read/noise/peaks)"),
     AlgorithmCard("noise", "local_robust", "1.0.0", NoiseParams,
                   description="Local robust noise in 50-Da windows"),
     AlgorithmCard("peaks", "local_max_parabola", "1.0.0", PeaksParams,
                   description="Local maxima above S/N; parabolic log centroid"),
+    AlgorithmCard("peaks", "wavelet", "1.0.0", WaveletParams,
+                  description="Ricker CWT peak picking (shoulders/overlaps)"),
     AlgorithmCard("calibrate", "hough_lowess", "1.0.0", CalibrationParams,
                   description="Hough coarse shift + LOWESS/periodic error model"),
     AlgorithmCard("calibrate", "mass_diff", "1.0.0", MassDiffParams,
@@ -29,10 +38,18 @@ CARDS: Tuple[AlgorithmCard, ...] = (
                   description="Explicit chain composite -> mass_diff -> none"),
     AlgorithmCard("calibrate", "reference_offset", "1.0.0", ReferenceOffsetParams,
                   description="Offset to a reference sample (same-day blank)"),
+    AlgorithmCard("calibrate", "nomspectra_error", "1.0.0", NomCalibrationParams,
+                  description="[NOM-EXT] NOMspectra ErrorTable calibration "
+                              "(assign/MDM/etalon) on raw peaks, before assign"),
     AlgorithmCard("library", "brutto_rules", "1.0.0", LibraryParams,
                   description="CHONS formula library via brutto_gen rules"),
     AlgorithmCard("assign", "nearest", "1.0.0", AssignmentParams,
                   description="Nearest formula within adaptive tolerance"),
+    AlgorithmCard("assign", "tmds", "1.0.0", TmdsParams,
+                  description="[NOM-EXT] Native TMDS enrichment in neutral mass "
+                              "(charge-aware, C13 by mass, max_anchors)"),
+    AlgorithmCard("assign", "tmds_auto", "1.0.0", TmdsAutoParams,
+                  description="[NOM-EXT] nearest assign + native TMDS in one assign stage"),
     AlgorithmCard("isotopes", "delta_mass", "1.0.0", IsotopeParams,
                   description="13C/34S isotopologues by mass difference"),
     AlgorithmCard("cleanup", "blank", "1.0.0", CleanupParams,
@@ -45,6 +62,9 @@ CARDS: Tuple[AlgorithmCard, ...] = (
                   description="Final H/C, O/C, O filters"),
     AlgorithmCard("descriptors", "formula_metrics", "1.0.0", DescriptorParams,
                   description="Formula descriptors (DBE, AI, NOSC, CRAM, ...)"),
+    AlgorithmCard("descriptors", "nomspectra_metrics", "1.0.0", NomspectraDescriptorParams,
+                  description="[NOM-EXT] formula_metrics + NOMspectra descriptors "
+                              "(AI_nom, CRAM_nom, DBE_AI, CAI, Ke, KMD, class_nom, brutto)"),
 )
 
 

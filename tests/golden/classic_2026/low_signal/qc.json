@@ -10,6 +10,10 @@
  "n_strong": 0,
  "assign_tol_ppm": 0.5,
  "assigned": 13,
+ "n_multi_charge": 0,
+ "charge_states": {
+  "1": 13
+ },
  "iso13C": 0,
  "iso34S": 0,
  "duplicate": 0,
@@ -18,7 +22,7 @@
  "removed_list": 0,
  "removed_polyether": 0,
  "final": 13,
- "final_err_rms_ppm": 0.3714426467159855,
+ "final_err_rms_ppm": 0.37144264670701443,
  "final_13C_confirmed_pct": null,
  "quality": "poor",
  "descriptors": {
@@ -55,7 +59,7 @@
   "D18": 0.0,
   "D19": 0.0,
   "D20": 0.0,
-  "mean_mz": 334.5153674261538,
+  "mean_mz": 334.51536742615383,
   "wmean_mz": 342.6319759250669,
   "mean_C": 18.153846153846153,
   "wmean_C": 18.704205691953184,
@@ -84,6 +88,23 @@
   "mean_NOSC": -0.48879725862884366,
   "wmean_NOSC": -0.5160242121407097
  },
+ "nom_descriptors": null,
+ "steps": [
+  "convert.msconvert_profile",
+  "read.mzml_profile",
+  "noise.local_robust",
+  "peaks.local_max_parabola",
+  "library.brutto_rules",
+  "calibrate.hough_lowess",
+  "assign.nearest",
+  "isotopes.delta_mass",
+  "cleanup.contaminants",
+  "cleanup.polyether",
+  "cleanup.blank",
+  "cleanup.filters",
+  "descriptors.formula_metrics"
+ ],
+ "n_steps": 13,
  "params": {
   "sn": 6.0,
   "noise_window": 50.0,
@@ -117,6 +138,7 @@
   "tol_sigma": 3.0,
   "tol_min": 0.5,
   "tol_max": 1.0,
+  "charge_max": 1,
   "hc_range": [
    0.3,
    2.0
@@ -133,7 +155,7 @@
   "poor_sigma_ppm": 0.5
  },
  "contract": {
-  "version": "1",
+  "version": "2",
   "peaks": [
    "sample",
    "mz_raw",
@@ -151,6 +173,7 @@
    "theo_mz",
    "err_ppm",
    "assigned",
+   "charge",
    "n_candidates",
    "formula",
    "isotope",
@@ -165,6 +188,7 @@
   ],
   "formulas": [
    "formula",
+   "charge",
    "C",
    "H",
    "O",
@@ -212,9 +236,9 @@
   ]
  },
  "provenance": {
-  "run_id": "d76a1d8c3edd4fd3bb225fa76a60d4f0",
-  "config_hash": "55d6a662303f7430f88290ae52659abbf8ff788545b7eea9dee2da7bc95efa28",
-  "contract_version": "1",
+  "run_id": "d0f617084edc4d788329ae14a976235b",
+  "config_hash": "8739e64849d48cb9bd0c83d233eba9c4dea521c4924459823148e10f4f870560",
+  "contract_version": "2",
   "steps": [
    {
     "stage": "convert",

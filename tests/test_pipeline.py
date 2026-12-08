@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from HumSpectra.mass_spectra.pipeline.contracts import CONTRACTS_VERSION
 from HumSpectra.mass_spectra.pipeline.core import Registry, resolve_config
 from HumSpectra.mass_spectra.pipeline.db import ProvenanceDB
 from HumSpectra.mass_spectra.pipeline.pipeline import run_spectrum
@@ -81,7 +82,7 @@ def test_provenance_written(registry, config, tmp_path):
     assert qc["provenance"]["run_id"] == "run-test"
     assert len(qc["provenance"]["steps"]) == 13
     assert all(s["step_id"] is not None for s in qc["provenance"]["steps"])
-    assert qc["provenance"]["contract_version"] == "1"
+    assert qc["provenance"]["contract_version"] == CONTRACTS_VERSION
 
 
 def test_run_batch_writes_provenance(tmp_path):

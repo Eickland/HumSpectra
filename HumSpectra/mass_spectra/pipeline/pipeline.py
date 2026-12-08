@@ -77,6 +77,13 @@ def build_qc(ctx: SpectrumContext, config: ResolvedConfig, rec: Recorder,
              params_override: Optional[Dict[str, Any]] = None,
              poor_sigma: float = 0.5,
              quality_override: Optional[str] = None) -> Dict[str, Any]:
+    """QC по таблице/формулам. Колонки необязательных стадий учитываются, если есть.
+
+    [STAGE-DEPS] Пайплайн может быть короче classic_2026 (например, без
+    ``isotopes`` или ``cleanup``): счётчики отсутствующих стадий пишутся нулями,
+    а не падают с ``KeyError``. ``table``/``formulas``/``spectrum`` обязательны —
+    это финальный контракт ``run_spectrum``.
+    """
     T, F, spec = ctx.table, ctx.formulas, ctx.spectrum
     if T is None or F is None or spec is None:
         raise RuntimeError("pipeline incomplete: table/formulas/spectrum missing")
@@ -85,34 +92,125 @@ def build_qc(ctx: SpectrumContext, config: ResolvedConfig, rec: Recorder,
     tol = ctx.meta.get("assign_tol_ppm")
     values = ctx.meta.get("noise_values")
     noise_ratio = float(np.max(values) / np.min(values)) if values is not None and len(values) else None
-    a = T[T["assigned"]]
-    kids13 = set(T.loc[T["isotope"] == "13C", "parent"])
-    vis = F if len(F) == 0 else T[T["final"]]
-    visible = (vis[0.0107 * vis["C"] * vis["intensity"] >= 8 * vis["noise"]]
-               if len(vis) else vis)
+
+    assigned_mask = (T["assigned"] if "assigned" in T.columns
+                     else pd.Series(False, index=T.index))
+    a = T[assigned_mask]
+    charges = (T["charge"] if "charge" in T.columns
+               else pd.Series(1, index=T.index))
+    charges = pd.to_numeric(charges, errors="coerce").fillna(0).astype(int)
+    multi_charge = int((assigned_mask & (charges > 1)).sum())
+    charge_counts = {str(int(z)): int(n) for z, n in
+                     charges[assigned_mask].value_counts().sort_index().items()}
+    kids13 = (set(T.loc[T["isotope"] == "13C", "parent"])
+              if {"isotope", "parent"} <= set(T.columns) else set())
+    if "final" in T.columns:
+        vis = T[T["final"]]
+    elif len(F):
+        vis = F
+    else:
+        vis = T.iloc[0:0]
+    if len(vis) and {"C", "intensity", "noise"} <= set(vis.columns):
+        visible = vis[0.0107 * vis["C"] * vis["intensity"] >= 8 * vis["noise"]]
+    else:
+        visible = vis.iloc[0:0]
+
+    def _count(col: str, value: bool = True) -> int:
+        return int((T[col] == value).sum()) if col in T.columns else 0
+
+    def _mask_sum(mask: pd.Series) -> int:
+        return int(mask.sum()) if len(mask) else 0
+
+    need_filters = {"assigned", "passes_filters"} <= set(T.columns)
+    removed_filters = _mask_sum(a["assigned"] & ~a["passes_filters"]) if need_filters else 0
+    removed_blank = (_mask_sum(a["passes_filters"] & a["in_blank"])
+                     if {"passes_filters", "in_blank"} <= set(T.columns) else 0)
+    removed_list = (_mask_sum(a["passes_filters"] & (a["contaminant"] != ""))
+                    if {"passes_filters", "contaminant"} <= set(T.columns) else 0)
+    removed_polyether = (_mask_sum(a["passes_filters"] & a["polyether_series"])
+                         if {"passes_filters", "polyether_series"} <= set(T.columns) else 0)
+
+    steps = [f"{s.stage}.{s.algorithm}" for s in config.enabled_steps()]
+    nom_summary: Dict[str, Any] = {}
+    if len(F):
+        for col in ("AI_nom", "CRAM_nom", "Ke", "KMD"):
+            if col in F.columns:
+                values = pd.to_numeric(F[col], errors="coerce")
+                if values.notna().any():
+                    nom_summary[f"mean_{col}"] = float(values.mean())
+        if "class_nom" in F.columns:
+            nom_summary["classes"] = {str(k): int(v)
+                                      for k, v in F["class_nom"].value_counts().items()}
     return dict(
         sample=ctx.name, file=ctx.source, scans=int(ctx.meta.get("n_scans", 1)),
         points=int(len(spec.mz)), peaks=int(len(T)), noise_ratio_max_min=noise_ratio,
         calibration=report,
         sigma_strong_ppm=None if sigma is None or not np.isfinite(sigma) else float(sigma),
-        n_strong=int(ctx.meta.get("n_strong", 0)), assign_tol_ppm=float(tol),
-        assigned=int(T["assigned"].sum()), iso13C=int((T["isotope"] == "13C").sum()),
-        iso34S=int((T["isotope"] == "34S").sum()),
-        duplicate=int(T["duplicate_formula"].sum()),
-        removed_filters=int((a["assigned"] & ~a["passes_filters"]).sum()),
-        removed_blank=int((a["passes_filters"] & a["in_blank"]).sum()),
-        removed_list=int((a["passes_filters"] & (a["contaminant"] != "")).sum()),
-        removed_polyether=int((a["passes_filters"] & a["polyether_series"]).sum()),
+        n_strong=int(ctx.meta.get("n_strong", 0)),
+        assign_tol_ppm=float(tol) if tol is not None else 0.5,
+        assigned=int(assigned_mask.sum()),
+        n_multi_charge=multi_charge,
+        charge_states=charge_counts,
+        iso13C=int((T["isotope"] == "13C").sum()) if "isotope" in T.columns else 0,
+        iso34S=int((T["isotope"] == "34S").sum()) if "isotope" in T.columns else 0,
+        duplicate=_count("duplicate_formula"),
+        removed_filters=removed_filters,
+        removed_blank=removed_blank,
+        removed_list=removed_list,
+        removed_polyether=removed_polyether,
         final=int(len(F)),
-        final_err_rms_ppm=float(np.sqrt(np.mean(F["err_ppm"] ** 2))) if len(F) else None,
+        final_err_rms_ppm=(float(np.sqrt(np.mean(F["err_ppm"] ** 2)))
+                           if len(F) and "err_ppm" in F.columns else None),
         final_13C_confirmed_pct=(float(100 * np.mean([i in kids13 for i in visible.index]))
                                  if len(visible) else None),
         quality=quality_override or _quality(report, sigma, tol, poor_sigma=poor_sigma),
         descriptors=sample_descriptors(F),
+        nom_descriptors=nom_summary or None,
+        steps=steps,
+        n_steps=len(steps),
+        **({"tmds": ctx.meta["tmds_report"]} if "tmds_report" in ctx.meta else {}),
         params=params_override if params_override is not None else config.to_dict(),
         contract=contract_schema(),
         provenance=rec.provenance_block(),
     )
+
+
+def execute_steps(ctx: SpectrumContext, config: ResolvedConfig, registry: Registry,
+                  rec: Recorder, spectrum_id: str, input_hash: str, db=None) -> str:
+    """Выполнить включённые шаги конфига; вернуть хэш выхода последнего шага.
+
+    Общий двигатель стадий для ``run_spectrum`` (FT-ICR MS профиль) и
+    ``nomspectra.run.run_nom_spectrum`` (таблицы пиков NOMspectra): каждый шаг
+    пишется в провенанс, при ошибке — запись ``failed`` и повторный raise.
+    """
+    prev_hash = input_hash
+    run_id = rec.run.run_id if rec.run is not None else None
+    for step in config.enabled_steps():
+        card = registry.get(step.stage, step.algorithm, step.version)
+        if card.runner is None:
+            raise RuntimeError(f"no runner for {step.stage}.{step.algorithm}")
+        params = card.params_model.model_validate(step.params)
+        runner = card.runner() if isinstance(card.runner, type) else card.runner
+        t0 = time.perf_counter()
+        try:
+            result = runner.run(ctx, params)
+        except Exception as e:  # noqa: BLE001
+            import traceback
+            rec.add_step(step.stage, step.algorithm, step.version, step.params,
+                         spectrum_id=spectrum_id, input_hash=prev_hash, status="failed",
+                         duration_s=time.perf_counter() - t0, error=traceback.format_exc())
+            if db is not None:
+                rec.flush(db)
+                if run_id is not None:
+                    db.finish_run(run_id, "failed")
+            raise e
+        out_hash = _hash_output(result.output)
+        rec.add_step(step.stage, step.algorithm, step.version, step.params,
+                     spectrum_id=spectrum_id, input_hash=prev_hash, output_hash=out_hash,
+                     duration_s=time.perf_counter() - t0, metrics=result.metrics,
+                     status="ok", artifacts=result.artifacts)
+        prev_hash = out_hash
+    return prev_hash
 
 
 def run_spectrum(source: str, config: ResolvedConfig, registry: Registry,
@@ -167,32 +265,9 @@ def run_spectrum(source: str, config: ResolvedConfig, registry: Registry,
         ctx.meta["reference_mz"] = np.asarray(reference_mz, float)
     if reference_model is not None:
         ctx.meta["reference_model"] = reference_model
-    prev_hash = src_hash
-
-    for step in config.enabled_steps():
-        card = registry.get(step.stage, step.algorithm, step.version)
-        if card.runner is None:
-            raise RuntimeError(f"no runner for {step.stage}.{step.algorithm}")
-        params = card.params_model.model_validate(step.params)
-        runner = card.runner() if isinstance(card.runner, type) else card.runner
-        t0 = time.perf_counter()
-        try:
-            result = runner.run(ctx, params)
-        except Exception as e:  # noqa: BLE001
-            import traceback
-            rec.add_step(step.stage, step.algorithm, step.version, step.params,
-                         spectrum_id=spectrum_id, input_hash=prev_hash, status="failed",
-                         duration_s=time.perf_counter() - t0, error=traceback.format_exc())
-            if db is not None:
-                rec.flush(db)
-                db.finish_run(run_id, "failed")
-            raise e
-        out_hash = _hash_output(result.output)
-        rec.add_step(step.stage, step.algorithm, step.version, step.params,
-                     spectrum_id=spectrum_id, input_hash=prev_hash, output_hash=out_hash,
-                     duration_s=time.perf_counter() - t0, metrics=result.metrics,
-                     status="ok", artifacts=result.artifacts)
-        prev_hash = out_hash
+    from .stages.dependencies import check_pipeline
+    check_pipeline(config, kind="classic", source=source)
+    execute_steps(ctx, config, registry, rec, spectrum_id, src_hash, db=db)
 
     if ctx.spectrum is not None:
         sp_rec.ns = int(ctx.meta.get("n_scans", 1))

@@ -23,6 +23,7 @@ class SpectrumContext:
     table: Optional[pd.DataFrame] = None
     formulas: Optional[pd.DataFrame] = None
     blank_formulas: Optional[Set[str]] = None
+    nom: Optional[Any] = None
     meta: Dict[str, Any] = field(default_factory=dict)
 
     def require(self, attr: str):
