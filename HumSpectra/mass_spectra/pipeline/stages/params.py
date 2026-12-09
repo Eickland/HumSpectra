@@ -62,7 +62,7 @@ class PeaksParams(_Frozen):
 
 
 class BaselineParams(_Frozen):
-    """Удаление базовой линии профиля."""
+    """Удаление базовой линии профиля (rolling/asls в одной карточке)."""
     method: Literal["rolling", "asls"] = Field(
         default="rolling", description="rolling — быстрый нижний конверт; asls — asymmetric least squares.")
     window_da: float = Field(default=50.0, gt=0, description="Окно нижнего конверта, Да (rolling).")
@@ -70,6 +70,36 @@ class BaselineParams(_Frozen):
     lam: float = Field(default=1e5, gt=0, description="Параметр гладкости ALS.")
     p: float = Field(default=0.01, gt=0, lt=0.5, description="Асимметрия ALS.")
     iterations: int = Field(default=10, ge=1, le=50, description="Итерации ALS.")
+
+
+class RollingBaselineParams(_Frozen):
+    """Нижний конверт по окнам массы."""
+    window_da: float = Field(default=50.0, gt=0, description="Окно нижнего конверта, Да.")
+    quantile: float = Field(default=0.05, ge=0, le=1, description="Квантиль нижнего конверта.")
+
+
+class ALSBaselineParams(_Frozen):
+    """Asymmetric least squares baseline."""
+    lam: float = Field(default=1e5, gt=0, description="Параметр гладкости.")
+    p: float = Field(default=0.01, gt=0, lt=0.5, description="Асимметрия.")
+    iterations: int = Field(default=10, ge=1, le=50, description="Число итераций.")
+
+
+class SNIPParams(_Frozen):
+    """Statistics-sensitive Non-linear Iterative Peak-clipping."""
+    iterations: int = Field(default=40, ge=1, le=500,
+                            description="Максимальная полуширина клиппинга, точки.")
+    decreasing: bool = Field(default=True,
+                             description="Идти от больших окон к малым (классический SNIP).")
+    log_transform: bool = Field(default=True,
+                                description="Лог-лог преобразование для широкого динамического диапазона.")
+
+
+class PolyfitParams(_Frozen):
+    """Полиномиальная базовая линия по нижнему конверту."""
+    window_da: float = Field(default=100.0, gt=0, description="Окно для нижнего конверта, Да.")
+    order: int = Field(default=3, ge=0, le=10, description="Степень полинома.")
+    quantile: float = Field(default=0.05, ge=0, le=1, description="Квантиль нижнего конверта.")
 
 
 class WaveletParams(_Frozen):
@@ -160,6 +190,20 @@ class AssignmentParams(_Frozen):
         if self.tol_min > self.tol_max:
             raise ValueError("tol_min must be <= tol_max")
         return self
+
+
+class ChofitParams(_Frozen):
+    """Fused CHOFIT-подобное приписывание: N/S-перебор + C/O-сетка + H по массе."""
+    c_min: int = Field(default=4, ge=1)
+    c_max: int = Field(default=50, ge=1)
+    h_min: int = Field(default=4, ge=0)
+    h_max: int = Field(default=100, ge=1)
+    o_min: int = Field(default=0, ge=0)
+    o_max: int = Field(default=25, ge=0)
+    n_max: int = Field(default=1, ge=0)
+    s_max: int = Field(default=1, ge=0)
+    charge_max: int = Field(default=1, ge=1, le=10)
+    tol_ppm: float = Field(default=0.5, gt=0, le=10)
 
 
 class MassDiffParams(_Frozen):

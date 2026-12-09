@@ -4,7 +4,19 @@ import pytest
 
 from HumSpectra.mass_spectra.pipeline.baseline import estimate_baseline
 from HumSpectra.mass_spectra.pipeline.peaks_wavelet import pick_peaks_wavelet
-from HumSpectra.mass_spectra.pipeline.stages import BaselineParams, WaveletParams
+from HumSpectra.mass_spectra.pipeline.stages import (
+    ALSBaselineParams, BaselineParams, PolyfitParams, RollingBaselineParams, SNIPParams,
+    WaveletParams,
+)
+
+
+def test_baseline_cards(registry=None):
+    from HumSpectra.mass_spectra.pipeline.core import Registry
+    from HumSpectra.mass_spectra.pipeline.stages import load_catalog
+    from HumSpectra.mass_spectra.pipeline.stages.runners import load_runners
+    reg = Registry(); load_catalog(reg); load_runners(reg)
+    for alg in ("lower_envelope", "rolling", "asls", "snip", "polyfit"):
+        assert reg.get("baseline", alg).runner is not None
 
 
 def _profile():
@@ -17,7 +29,7 @@ def _profile():
 
 def test_baseline_rolling():
     mz, I = _profile()
-    base = estimate_baseline(mz, I, BaselineParams(method="rolling", window_da=25, quantile=0.05))
+    base = estimate_baseline(mz, I, RollingBaselineParams(window_da=25, quantile=0.05))
     assert abs(float(np.median(base)) - 100.0) < 5.0
     assert float(np.median(I - base)) < 5.0
 
@@ -33,9 +45,24 @@ def test_wavelet_picks_three_peaks():
 
 def test_asls_baseline():
     mz, I = _profile()
-    base = estimate_baseline(mz, I, BaselineParams(method="asls", iterations=3))
+    base = estimate_baseline(mz, I, ALSBaselineParams(iterations=3))
     assert base.shape == I.shape
     assert np.isfinite(base).all()
+
+
+def test_snip_baseline():
+    mz, I = _profile()
+    base = estimate_baseline(mz, I, SNIPParams(iterations=40))
+    assert base.shape == I.shape
+    assert abs(float(np.median(base)) - 100.0) < 15.0
+
+
+def test_polyfit_baseline():
+    mz, I = _profile()
+    base = estimate_baseline(mz, I, PolyfitParams(window_da=25, order=3))
+    assert base.shape == I.shape
+    assert np.isfinite(base).all()
+    assert abs(float(np.median(base)) - 100.0) < 10.0
 
 
 def test_wavelet_recipe_end_to_end(tmp_path):

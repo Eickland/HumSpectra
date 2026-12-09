@@ -10,6 +10,7 @@ import pandas as pd
 
 from ..assignment import adaptive_tolerance, assign_nearest, label_isotopes, mark_duplicates
 from ..baseline import BaselineRunner
+from ..chofit import ChofitRunner
 from ..contaminants import esi_negative_contaminants, polyether_series
 from ..convert import convert_to_mzml
 from ..descriptors import formula_metrics
@@ -29,10 +30,10 @@ from .calibrate_mass_diff import MassDiffRunner
 from .calibrate_reference import ReferenceOffsetRunner
 from .catalog import CARDS
 from .params import (
-    AssignmentParams, BaselineParams, CalibrationParams, CleanupParams, ConvertParams,
-    DescriptorParams, IsotopeParams, LibraryParams, NoiseParams, NomCalibrationParams,
-    NomspectraDescriptorParams, PeakTableParams, PeaksParams, ReadParams,
-    TmdsAutoParams, TmdsParams, WaveletParams,
+    AssignmentParams, BaselineParams, CalibrationParams, ChofitParams, CleanupParams,
+    ConvertParams, DescriptorParams, IsotopeParams, LibraryParams, NoiseParams,
+    NomCalibrationParams, NomspectraDescriptorParams, PeakTableParams, PeaksParams,
+    ReadParams, TmdsAutoParams, TmdsParams, WaveletParams,
 )
 from ..tmds import enrich_by_tmds
 
@@ -520,6 +521,10 @@ RUNNERS: Dict[tuple, Type] = {
     ("read", "mzml_profile"): ReadRunner,
     ("load", "peak_table"): PeakTableRunner,
     ("baseline", "lower_envelope"): BaselineRunner,
+    ("baseline", "rolling"): BaselineRunner,
+    ("baseline", "asls"): BaselineRunner,
+    ("baseline", "snip"): BaselineRunner,
+    ("baseline", "polyfit"): BaselineRunner,
     ("noise", "local_robust"): NoiseRunner,
     ("peaks", "local_max_parabola"): PeaksRunner,
     ("peaks", "wavelet"): WaveletRunner,
@@ -531,6 +536,7 @@ RUNNERS: Dict[tuple, Type] = {
     ("calibrate", "nomspectra_error"): NomCalibrationRunner,
     ("library", "brutto_rules"): LibraryRunner,
     ("assign", "nearest"): AssignRunner,
+    ("assign", "chofit"): ChofitRunner,
     ("assign", "tmds"): TmdsRunner,
     ("assign", "tmds_auto"): TmdsAutoRunner,
     ("isotopes", "delta_mass"): IsotopesRunner,

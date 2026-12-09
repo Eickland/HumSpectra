@@ -5,6 +5,7 @@
 ``nomspectra_*`` — перенос NOMspectra (таблица пиков → формулы → дескрипторы).
 """
 from .classic_2026 import CONFIG as CLASSIC_2026
+from .chofit_2026 import CONFIG as CHOFIT_2026
 from .classic_nomcal_2026 import CONFIG as CLASSIC_NOMCAL_2026
 from .nomspectra_2026 import CONFIG as NOMSPECTRA_2026
 from .nomspectra_recal_2026 import CONFIG as NOMSPECTRA_RECAL_2026
@@ -20,7 +21,7 @@ from .tmds_2026 import (
 from .wavelet_2026 import CONFIG as WAVELET_2026
 
 __all__ = [
-    "CLASSIC_2026", "RECOMMENDED_2026", "WAVELET_2026",
+    "CLASSIC_2026", "CHOFIT_2026", "RECOMMENDED_2026", "WAVELET_2026",
     "PEAKS_TABLE_2026", "PEAKS_TABLE_NOM_2026",
     "CLASSIC_NOMCAL_2026", "PEAKS_TABLE_NOMCAL_2026",
     "CLASSIC_TMDS_2026", "CLASSIC_TMDS_AUTO_2026",

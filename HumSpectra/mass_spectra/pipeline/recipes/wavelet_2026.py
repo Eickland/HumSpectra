@@ -8,9 +8,8 @@ STEPS = []
 for s in CLASSIC_STEPS:
     if s.stage == "read":
         STEPS.append(s)
-        STEPS.append(StepConfig(stage="baseline", algorithm="lower_envelope",
-                                params={"method": "rolling", "window_da": 50.0,
-                                        "quantile": 0.05}))
+        STEPS.append(StepConfig(stage="baseline", algorithm="rolling",
+                                params={"window_da": 50.0, "quantile": 0.05}))
     elif s.stage == "peaks":
         STEPS.append(StepConfig(stage="peaks", algorithm="wavelet",
                                 params={"sn": 6.0, "max_scale": 8,

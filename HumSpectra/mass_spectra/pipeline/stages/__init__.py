@@ -15,20 +15,23 @@ from .nom_params import (
     NomTmdsBruttoParams, NomTmdsCalcParams,
 )
 from .params import (
-    AssignmentParams, AutoParams, BaselineParams, CalibrationParams, CleanupParams,
-    CompositeParams, ConvertParams, DescriptorParams, IsotopeParams, LibraryParams,
-    MassDiffParams, NoiseParams, NomCalibrationParams, NomspectraDescriptorParams,
-    PeakTableParams, PeaksParams, ReadParams, ReferenceOffsetParams, TmdsAutoParams,
+    ALSBaselineParams, AssignmentParams, AutoParams, BaselineParams, CalibrationParams,
+    ChofitParams, CleanupParams, CompositeParams, ConvertParams, DescriptorParams,
+    IsotopeParams, LibraryParams, MassDiffParams, NoiseParams, NomCalibrationParams,
+    NomspectraDescriptorParams, PeakTableParams, PeaksParams, PolyfitParams, ReadParams,
+    ReferenceOffsetParams, RollingBaselineParams, SNIPParams, TmdsAutoParams,
     TmdsParams, WaveletParams,
 )
 
 __all__ = [
     "CARDS", "load_catalog", "NOM_CARDS", "load_nom_catalog",
     "AssignmentParams", "AutoParams", "CalibrationParams", "CleanupParams",
-    "CompositeParams", "ConvertParams", "DescriptorParams", "IsotopeParams",
+    "ChofitParams", "CompositeParams", "ConvertParams", "DescriptorParams",
+    "IsotopeParams",
     "LibraryParams", "MassDiffParams", "NoiseParams", "NomCalibrationParams",
     "NomspectraDescriptorParams", "PeakTableParams", "PeaksParams", "ReadParams",
     "ReferenceOffsetParams", "TmdsAutoParams", "TmdsParams", "BaselineParams",
+    "RollingBaselineParams", "ALSBaselineParams", "SNIPParams", "PolyfitParams",
     "WaveletParams",
     "NomAssignByTmdsParams", "NomAssignParams", "NomBasicParams", "NomCalcErrorParams",
     "NomC13Params", "NomDbeVsOParams", "NomDensityParams", "NomDescriptorsParams",

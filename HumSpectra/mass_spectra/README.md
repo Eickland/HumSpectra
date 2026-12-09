@@ -215,12 +215,13 @@ convert → read → noise → peaks → library → calibrate
 |---|---|---|
 | `convert` | `msconvert_profile` | `.d/.raw` → профильный mzML |
 | `read` | `mzml_profile` | MS1-профиль из mzML |
+| `baseline` | `rolling`, `asls`, `snip`, `polyfit`, `lower_envelope` | удаление базовой линии; `rolling` — нижний конверт, `asls` — asymmetric least squares, `snip` — peak-clipping, `polyfit` — полином по нижнему конверту |
 | `load` | `peak_table` | таблица готовых пиков (CSV/TXT/TSV/XLSX/XLS) → `spectrum`+`peaks`; заменяет `convert/read/noise/peaks` |
 | `noise` | `local_robust` | локальный шум, S/N |
-| `peaks` | `local_max_parabola` | пики + параболический центроид |
+| `peaks` | `local_max_parabola`, `wavelet` | пики + параболический центроид; `wavelet` — Ricker CWT (плечи/перекрытия) |
 | `library` | `brutto_rules` | библиотека CHONS |
 | `calibrate` | `hough_lowess`, `mass_diff`, `composite`, `auto`, `reference_offset`, `nomspectra_error` | шкала масс; `nomspectra_error` — калибровка NOMspectra до assign (см. §3.3) |
-| `assign` | `nearest`, `tmds`, `tmds_auto` | формула на пик; `tmds` — нативное TMDS-обогащение, `tmds_auto` — nearest+TMDS одной стадией |
+| `assign` | `nearest`, `chofit`, `tmds`, `tmds_auto` | формула на пик; `chofit` — fused CHOFIT-подобный mass-balance; `tmds` — нативное TMDS-обогащение, `tmds_auto` — nearest+TMDS одной стадией |
 | `isotopes` | `delta_mass` | ¹³C/³⁴S, дубликаты |
 | `cleanup` | `contaminants`, `polyether`, `blank`, `filters` | чистка |
 | `descriptors` | `formula_metrics`, `nomspectra_metrics` | DBE, AI, NOSC, CRAM, классы; `nomspectra_metrics` добавляет NOM-дескрипторы (`AI_nom`, `CRAM_nom`, `DBE_AI`, `CAI`, `Ke`, `KMD`, `class_nom`, `brutto`) |
@@ -229,6 +230,8 @@ convert → read → noise → peaks → library → calibrate
 
 - `classic_2026` — эталон mzML/`.d`, `calibrate.hough_lowess`;
 - `recommended_2026` — mzML/`.d`, `calibrate.composite` (`load_ppm=0`, `sigma(m)`);
+- `wavelet_2026` — mzML/`.d`, `baseline/rolling` + `peaks/wavelet` (экспериментальный);
+- `chofit_2026` — classic с fused `assign/chofit` (экспериментальный);
 - `classic_nomcal_2026` — mzML/`.d`, `calibrate/nomspectra_error` (NOM-калибровка
   до assign, см. §3.3);
 - `classic_tmds_2026`, `classic_tmds_auto_2026` — mzML/`.d` + нативный TMDS
@@ -808,6 +811,9 @@ pipeline/
   paper.py       methods/S1–S3/figures/checksums
   baf.py         TIC/NS
   apex_method.py NS/ML1–ML3
+  baseline.py    rolling/asls/snip/polyfit baseline
+  chofit.py      fused CHOFIT-подобный assign
+  peaks_wavelet.py Ricker CWT peaks
   error_model.py LOWESS + периодика
   load_predictor.py многомерная load-модель
 ```

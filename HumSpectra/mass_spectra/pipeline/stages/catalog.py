@@ -5,10 +5,11 @@ from typing import Tuple
 
 from ..core.registry import AlgorithmCard
 from .params import (
-    AssignmentParams, AutoParams, BaselineParams, CalibrationParams, CleanupParams,
-    CompositeParams, ConvertParams, DescriptorParams, IsotopeParams, LibraryParams,
-    MassDiffParams, NoiseParams, NomCalibrationParams, NomspectraDescriptorParams,
-    PeakTableParams, PeaksParams, ReadParams, ReferenceOffsetParams, TmdsAutoParams,
+    ALSBaselineParams, AssignmentParams, AutoParams, BaselineParams, CalibrationParams,
+    ChofitParams, CleanupParams, CompositeParams, ConvertParams, DescriptorParams,
+    IsotopeParams, LibraryParams, MassDiffParams, NoiseParams, NomCalibrationParams,
+    NomspectraDescriptorParams, PeakTableParams, PeaksParams, PolyfitParams, ReadParams,
+    ReferenceOffsetParams, RollingBaselineParams, SNIPParams, TmdsAutoParams,
     TmdsParams, WaveletParams,
 )
 
@@ -19,6 +20,14 @@ CARDS: Tuple[AlgorithmCard, ...] = (
                   description="Profile MS1 spectrum from mzML (pyopenms or builtin)"),
     AlgorithmCard("baseline", "lower_envelope", "1.0.0", BaselineParams,
                   description="Baseline removal: rolling lower envelope or ALS"),
+    AlgorithmCard("baseline", "rolling", "1.0.0", RollingBaselineParams,
+                  description="Rolling lower-envelope baseline"),
+    AlgorithmCard("baseline", "asls", "1.0.0", ALSBaselineParams,
+                  description="Asymmetric least squares baseline"),
+    AlgorithmCard("baseline", "snip", "1.0.0", SNIPParams,
+                  description="SNIP iterative peak-clipping baseline"),
+    AlgorithmCard("baseline", "polyfit", "1.0.0", PolyfitParams,
+                  description="Polynomial baseline through lower envelope"),
     AlgorithmCard("load", "peak_table", "1.0.0", PeakTableParams,
                   description="[TABLE-IN] CSV/TXT/TSV/XLSX peak list -> spectrum+peaks "
                               "(replaces convert/read/noise/peaks)"),
@@ -45,6 +54,8 @@ CARDS: Tuple[AlgorithmCard, ...] = (
                   description="CHONS formula library via brutto_gen rules"),
     AlgorithmCard("assign", "nearest", "1.0.0", AssignmentParams,
                   description="Nearest formula within adaptive tolerance"),
+    AlgorithmCard("assign", "chofit", "1.0.0", ChofitParams,
+                  description="Fused CHOFIT-style mass-balance assignment"),
     AlgorithmCard("assign", "tmds", "1.0.0", TmdsParams,
                   description="[NOM-EXT] Native TMDS enrichment in neutral mass "
                               "(charge-aware, C13 by mass, max_anchors)"),
